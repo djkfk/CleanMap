@@ -1,29 +1,62 @@
+use std::os::windows::process::CommandExt;
+use std::path::Path;
+use std::process::Command;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::Arc;
-use std::time::Instant;
+use std::time::{Instant, SystemTime, UNIX_EPOCH};
 
 use parking_lot::{Mutex, RwLock};
 use serde::Serialize;
 use tauri::{Emitter, State};
 
-use crate::models::{AppContext, ScanCompletedPayload};
+use crate::audit;
+use crate::classifier::anchor::AnchorMap;
+use crate::classifier::l1_rules::{apply_l1_classification, load_and_merge_rules, RuleEngine};
+use crate::classifier::l2_probe::{
+    load_uninstall_index, spawn_l2_background_enrichment, UninstallRegistryIndex,
+};
+use crate::cleaner::precheck::precheck_cleanup as run_precheck;
+use crate::cleaner::recycle::{
+    build_explorer_select_arg, measure_live_path_bytes, recycle_paths_two_phase,
+};
+use crate::models::{
+    AppContext, AuditRecord, CleanupBattleReport, CleanupProgressPayload, NodeKind, PrecheckReport,
+    PrecheckStatus, RiskLevel, ScanCompletedPayload, YellowAction,
+};
 use crate::privilege;
 use crate::scanner::win32::Win32ParallelScanner;
 use crate::scanner::DiskScanner;
-use crate::store::TreeStore;
+use crate::store::{NodeId, TreeStore};
+
+const BUILTIN_RULES_JSON: &str = include_str!("../../rules/builtin_rules.json");
 
 pub struct AppState {
-    pub tree: RwLock<Option<TreeStore>>,
-    pub next_scan_id: AtomicU64,
+    pub tree: Arc<RwLock<Option<TreeStore>>>,
+    pub next_scan_id: Arc<AtomicU64>,
     pub active_cancel: Mutex<Option<(u64, Arc<AtomicBool>)>>,
+    pub anchors: AnchorMap,
+    pub rule_engine: RuleEngine,
+    pub uninstall_index: Arc<UninstallRegistryIndex>,
 }
 
 impl Default for AppState {
     fn default() -> Self {
+        let anchors = AnchorMap::resolve_system_anchors();
+        let ext_path = std::env::var("LOCALAPPDATA")
+            .ok()
+            .map(|p| Path::new(&p).join("ClearMap").join("rules_ext.json"));
+        let ext_raw = ext_path.and_then(|p| std::fs::read_to_string(p).ok());
+        let rule_engine = load_and_merge_rules(BUILTIN_RULES_JSON, ext_raw.as_deref())
+            .expect("builtin_rules.json must be valid");
+        let uninstall_index = Arc::new(load_uninstall_index());
+
         Self {
-            tree: RwLock::new(None),
-            next_scan_id: AtomicU64::new(1),
+            tree: Arc::new(RwLock::new(None)),
+            next_scan_id: Arc::new(AtomicU64::new(1)),
             active_cancel: Mutex::new(None),
+            anchors,
+            rule_engine,
+            uninstall_index,
         }
     }
 }
@@ -87,14 +120,36 @@ pub fn start_scan(
             }),
         );
 
-        if let Ok(tree) = res {
+        if let Ok(mut tree) = res {
+            let l1_matched_count =
+                apply_l1_classification(&mut tree, &app_state.rule_engine, &app_state.anchors);
+
             let root_node_id = tree.root_id();
             let total_scanned_bytes = tree.node(root_node_id).total_disk_size;
             let total_files = tree.node(root_node_id).file_count;
+
+            let matched_bytes: u64 = tree
+                .nodes()
+                .iter()
+                .filter(|n| {
+                    n.id != root_node_id
+                        && n.parent == Some(root_node_id)
+                        && n.semantic.source != crate::models::SemanticSource::Unclassified
+                })
+                .map(|n| n.total_disk_size)
+                .sum();
+            let l1_coverage_percent = if total_scanned_bytes > 0 {
+                (((matched_bytes as f64 / total_scanned_bytes as f64) * 100.0).round() as u32)
+                    .min(100)
+            } else {
+                100
+            };
+
             {
                 let mut tree_lock = app_state.tree.write();
                 *tree_lock = Some(tree);
             }
+
             let _ = app_handle.emit(
                 "scan:completed",
                 ScanCompletedPayload {
@@ -103,8 +158,21 @@ pub fn start_scan(
                     total_scanned_bytes,
                     total_files,
                     duration_ms: start.elapsed().as_millis() as u64,
-                    l1_matched_count: 0,
-                    l1_coverage_percent: 0,
+                    l1_matched_count,
+                    l1_coverage_percent,
+                },
+            );
+
+            // 启动后台低优 L2 签名探测
+            let app_for_l2 = app_handle.clone();
+            spawn_l2_background_enrichment(
+                Arc::clone(&app_state.tree),
+                scan_id,
+                Arc::clone(&app_state.next_scan_id),
+                Arc::clone(&app_state.uninstall_index),
+                app_state.anchors.clone(),
+                move |batch| {
+                    let _ = app_for_l2.emit("l2:batch_updated", batch);
                 },
             );
         }
@@ -121,4 +189,211 @@ pub fn cancel_scan(scan_id: u64, state: State<'_, Arc<AppState>>) {
             cancel.store(true, Ordering::Relaxed);
         }
     }
+}
+
+#[tauri::command]
+pub fn precheck_cleanup(
+    node_ids: Vec<NodeId>,
+    state: State<'_, Arc<AppState>>,
+) -> Result<PrecheckReport, String> {
+    let guard = state.tree.read();
+    let store = guard.as_ref().ok_or_else(|| "尚未完成磁盘扫描".to_string())?;
+    run_precheck(store, &node_ids, &state.anchors).map_err(|e| e.to_string())
+}
+
+fn now_unix_secs() -> i64 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|d| d.as_secs() as i64)
+        .unwrap_or(0)
+}
+
+#[tauri::command]
+pub fn execute_recycle_cleanup(
+    node_ids: Vec<NodeId>,
+    batch_limit_bytes: Option<u64>,
+    app: tauri::AppHandle,
+    state: State<'_, Arc<AppState>>,
+) -> Result<CleanupBattleReport, String> {
+    let report = {
+        let guard = state.tree.read();
+        let store = guard.as_ref().ok_or_else(|| "尚未完成磁盘扫描".to_string())?;
+        run_precheck(store, &node_ids, &state.anchors).map_err(|e| e.to_string())?
+    };
+
+    match report.status {
+        PrecheckStatus::RecycleBinDisabled | PrecheckStatus::BlockedByGuard => {
+            return Err(report.message);
+        }
+        PrecheckStatus::ExceedsQuotaEmptyFirst => {
+            return Err(report.message);
+        }
+        PrecheckStatus::ExceedsQuotaCanBatch if batch_limit_bytes.is_none() => {
+            return Err(report.message);
+        }
+        _ => {}
+    }
+
+    let target_paths = report.planned_batch_paths;
+    if target_paths.is_empty() {
+        return Err("没有可安全移入回收站的目标路径".to_string());
+    }
+
+    let app_for_progress = app.clone();
+    let outcome = recycle_paths_two_phase(&target_paths, &state.anchors, |idx, total, name, freed| {
+        let _ = app_for_progress.emit(
+            "cleanup:progress",
+            CleanupProgressPayload {
+                current_index: idx,
+                total_count: total,
+                current_name: name.to_string(),
+                freed_bytes_so_far: freed,
+            },
+        );
+    })
+    .map_err(|e| e.to_string())?;
+
+    // 局部守恒刷新内存树（对已操作节点重测剩余真实大小并更新 $Recycle.Bin）
+    {
+        let mut guard = state.tree.write();
+        if let Some(store) = guard.as_mut() {
+            for item in &report.deduped_items {
+                if item.node_id < store.len() as u32 {
+                    let p = store.full_path(item.node_id);
+                    let remaining = measure_live_path_bytes(Path::new(&p));
+                    store.apply_recycle_delta(item.node_id, remaining);
+                }
+            }
+        }
+    }
+
+    let record = AuditRecord {
+        timestamp_utc: now_unix_secs(),
+        freed_bytes: outcome.freed_bytes,
+        skipped_locked_bytes: outcome.skipped_locked_bytes,
+        skipped_denied_bytes: outcome.skipped_denied_bytes,
+        paths: target_paths,
+    };
+    let _ = audit::append_audit_record(&audit::default_audit_log_dir(), &record);
+
+    Ok(CleanupBattleReport {
+        freed_bytes: outcome.freed_bytes,
+        skipped_locked_bytes: outcome.skipped_locked_bytes,
+        skipped_denied_bytes: outcome.skipped_denied_bytes,
+        moved_items_count: outcome.moved_items_count,
+        updated_drives: privilege::list_fixed_drives_with_recycle(),
+        skipped_notes: outcome.skipped_notes,
+    })
+}
+
+#[tauri::command]
+pub fn recycle_single_yellow_node(
+    node_id: NodeId,
+    app: tauri::AppHandle,
+    state: State<'_, Arc<AppState>>,
+) -> Result<CleanupBattleReport, String> {
+    let target_path = {
+        let guard = state.tree.read();
+        let store = guard.as_ref().ok_or_else(|| "尚未完成磁盘扫描".to_string())?;
+        let node = store.node(node_id);
+        if node.kind == NodeKind::VirtualUnaccounted {
+            return Err("虚拟汇总节点不可操作".to_string());
+        }
+        match node.semantic.risk_level {
+            RiskLevel::Yellow {
+                action: YellowAction::ConfirmRecycle,
+            } => {}
+            _ => return Err("仅限已通过二次确认的高谨慎单项可执行此操作".to_string()),
+        }
+        store.full_path(node_id)
+    };
+
+    let app_for_progress = app.clone();
+    let outcome = recycle_paths_two_phase(
+        std::slice::from_ref(&target_path),
+        &state.anchors,
+        |idx, total, name, freed| {
+            let _ = app_for_progress.emit(
+                "cleanup:progress",
+                CleanupProgressPayload {
+                    current_index: idx,
+                    total_count: total,
+                    current_name: name.to_string(),
+                    freed_bytes_so_far: freed,
+                },
+            );
+        },
+    )
+    .map_err(|e| e.to_string())?;
+
+    {
+        let mut guard = state.tree.write();
+        if let Some(store) = guard.as_mut() {
+            let remaining = measure_live_path_bytes(Path::new(&target_path));
+            store.apply_recycle_delta(node_id, remaining);
+        }
+    }
+
+    let record = AuditRecord {
+        timestamp_utc: now_unix_secs(),
+        freed_bytes: outcome.freed_bytes,
+        skipped_locked_bytes: outcome.skipped_locked_bytes,
+        skipped_denied_bytes: outcome.skipped_denied_bytes,
+        paths: vec![target_path],
+    };
+    let _ = audit::append_audit_record(&audit::default_audit_log_dir(), &record);
+
+    Ok(CleanupBattleReport {
+        freed_bytes: outcome.freed_bytes,
+        skipped_locked_bytes: outcome.skipped_locked_bytes,
+        skipped_denied_bytes: outcome.skipped_denied_bytes,
+        moved_items_count: outcome.moved_items_count,
+        updated_drives: privilege::list_fixed_drives_with_recycle(),
+        skipped_notes: outcome.skipped_notes,
+    })
+}
+
+#[tauri::command]
+pub fn open_in_explorer(node_id: NodeId, state: State<'_, Arc<AppState>>) -> Result<(), String> {
+    let full_path = {
+        let guard = state.tree.read();
+        let store = guard.as_ref().ok_or_else(|| "尚未完成磁盘扫描".to_string())?;
+        if store.node(node_id).kind == NodeKind::VirtualUnaccounted {
+            return Err("虚拟汇总节点无对应物理文件夹".to_string());
+        }
+        store.full_path(node_id)
+    };
+
+    let arg = build_explorer_select_arg(&full_path).map_err(|e| e.to_string())?;
+    Command::new("explorer.exe")
+        .raw_arg(arg)
+        .spawn()
+        .map_err(|e| format!("无法打开资源管理器: {e}"))?;
+    Ok(())
+}
+
+#[tauri::command]
+pub fn open_system_tool(kind: String) -> Result<(), String> {
+    match kind.as_str() {
+        "recycle_bin" => {
+            Command::new("explorer.exe")
+                .arg("shell:RecycleBinFolder")
+                .spawn()
+                .map_err(|e| format!("无法打开系统回收站: {e}"))?;
+            Ok(())
+        }
+        "disk_cleanup" => {
+            Command::new("cleanmgr.exe")
+                .args(["/d", "C"])
+                .spawn()
+                .map_err(|e| format!("无法打开 Windows 磁盘清理工具: {e}"))?;
+            Ok(())
+        }
+        _ => Err(format!("未知的系统工具类型: {kind}")),
+    }
+}
+
+#[tauri::command]
+pub fn get_cleanup_history(limit: usize) -> Vec<AuditRecord> {
+    audit::read_audit_records(&audit::default_audit_log_dir(), limit)
 }

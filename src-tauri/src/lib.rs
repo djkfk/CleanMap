@@ -1,6 +1,8 @@
 use std::sync::Arc;
 
+pub mod audit;
 pub mod classifier;
+pub mod cleaner;
 pub mod commands;
 pub mod models;
 pub mod privilege;
@@ -17,6 +19,12 @@ pub fn run() {
             commands::request_elevation_restart,
             commands::start_scan,
             commands::cancel_scan,
+            commands::precheck_cleanup,
+            commands::execute_recycle_cleanup,
+            commands::recycle_single_yellow_node,
+            commands::open_in_explorer,
+            commands::open_system_tool,
+            commands::get_cleanup_history,
         ])
         .run(tauri::generate_context!())
         .expect("error while running ClearMap");
