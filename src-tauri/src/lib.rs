@@ -1,6 +1,7 @@
 pub mod commands;
 pub mod models;
 pub mod privilege;
+pub mod scanner;
 pub mod store;
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
