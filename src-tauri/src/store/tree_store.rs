@@ -175,6 +175,13 @@ impl TreeStore {
         }
     }
 
+    pub fn deduct_small_files_size(&mut self, dir_id: NodeId, deduct_bytes: u64) {
+        let idx = dir_id as usize;
+        if let Some(agg) = self.aggs.get_mut(idx) {
+            agg.small_files_size = agg.small_files_size.saturating_sub(deduct_bytes);
+        }
+    }
+
     pub fn finalize_rollup(&mut self, disk_used_bytes: u64, is_elevated: bool) {
         // 使用显式栈进行后序遍历汇总，避免深目录栈溢出
         let mut order = Vec::with_capacity(self.nodes.len());

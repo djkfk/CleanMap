@@ -1,3 +1,6 @@
+use std::sync::Arc;
+
+pub mod classifier;
 pub mod commands;
 pub mod models;
 pub mod privilege;
@@ -6,10 +9,14 @@ pub mod store;
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
+    let app_state = Arc::new(commands::AppState::default());
     tauri::Builder::default()
+        .manage(app_state)
         .invoke_handler(tauri::generate_handler![
             commands::get_app_context,
             commands::request_elevation_restart,
+            commands::start_scan,
+            commands::cancel_scan,
         ])
         .run(tauri::generate_context!())
         .expect("error while running ClearMap");
