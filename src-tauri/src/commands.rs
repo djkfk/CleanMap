@@ -13,19 +13,22 @@ use crate::audit;
 use crate::classifier::anchor::AnchorMap;
 use crate::classifier::l1_rules::{apply_l1_classification, load_and_merge_rules, RuleEngine};
 use crate::classifier::l2_probe::{
-    load_uninstall_index, spawn_l2_background_enrichment, UninstallRegistryIndex,
+    load_uninstall_index, probe_single_node_l2, spawn_l2_background_enrichment,
+    UninstallRegistryIndex,
 };
-use crate::cleaner::precheck::precheck_cleanup as run_precheck;
+use crate::cleaner::precheck::{dedupe_parent_child_paths, precheck_cleanup as run_precheck};
 use crate::cleaner::recycle::{
     build_explorer_select_arg, measure_live_path_bytes, recycle_paths_two_phase,
 };
 use crate::models::{
-    AppContext, AuditRecord, CleanupBattleReport, CleanupProgressPayload, NodeKind, PrecheckReport,
-    PrecheckStatus, RiskLevel, ScanCompletedPayload, YellowAction,
+    AppContext, AuditRecord, CleanCandidateItem, CleanupBattleReport, CleanupProgressPayload,
+    ExtStat, NodeKind, NodeWikiDetail, PrecheckReport, PrecheckStatus, RiskLevel,
+    ScanCompletedPayload, SemanticSource, ViewportPayload, YellowAction,
 };
 use crate::privilege;
 use crate::scanner::win32::Win32ParallelScanner;
 use crate::scanner::DiskScanner;
+use crate::store::viewport::build_semantic_viewport;
 use crate::store::{NodeId, TreeStore};
 
 const BUILTIN_RULES_JSON: &str = include_str!("../../rules/builtin_rules.json");
@@ -396,4 +399,117 @@ pub fn open_system_tool(kind: String) -> Result<(), String> {
 #[tauri::command]
 pub fn get_cleanup_history(limit: usize) -> Vec<AuditRecord> {
     audit::read_audit_records(&audit::default_audit_log_dir(), limit)
+}
+
+#[tauri::command]
+pub fn get_treemap_viewport(
+    focus_node_id: NodeId,
+    state: State<'_, Arc<AppState>>,
+) -> Result<ViewportPayload, String> {
+    let guard = state.tree.read();
+    let store = guard.as_ref().ok_or_else(|| "尚未完成磁盘扫描".to_string())?;
+    Ok(build_semantic_viewport(store, focus_node_id))
+}
+
+#[tauri::command]
+pub fn get_node_detail(
+    node_id: NodeId,
+    state: State<'_, Arc<AppState>>,
+) -> Result<NodeWikiDetail, String> {
+    let need_lazy_l2 = {
+        let guard = state.tree.read();
+        let store = guard.as_ref().ok_or_else(|| "尚未完成磁盘扫描".to_string())?;
+        if (node_id as usize) >= store.len() {
+            return Err("节点不存在".to_string());
+        }
+        let n = store.node(node_id);
+        n.id != store.root_id()
+            && n.kind == NodeKind::Directory
+            && n.semantic.source == SemanticSource::Unclassified
+    };
+
+    if need_lazy_l2 {
+        let mut guard = state.tree.write();
+        if let Some(store) = guard.as_mut() {
+            let _ = probe_single_node_l2(store, node_id, &state.uninstall_index, &state.anchors);
+        }
+    }
+
+    let guard = state.tree.read();
+    let store = guard.as_ref().ok_or_else(|| "尚未完成磁盘扫描".to_string())?;
+    let n = store.node(node_id);
+    let root_bytes = store.node(store.root_id()).total_disk_size.max(1);
+    let used_percent = ((n.total_disk_size as f64 / root_bytes as f64) * 100.0 * 10.0).round() / 10.0;
+
+    let top_exts = n
+        .top_exts
+        .iter()
+        .filter(|(eid, pct)| *eid != 0 && *pct > 0)
+        .map(|(eid, pct)| ExtStat {
+            ext: store.ext_name(*eid).to_string(),
+            permille: *pct,
+        })
+        .collect();
+
+    let mut semantic = n.semantic.clone();
+    if semantic.display_name.is_empty() {
+        semantic.display_name = n.name.to_string();
+    }
+
+    Ok(NodeWikiDetail {
+        node_id,
+        name: n.name.to_string(),
+        full_path: store.full_path(node_id),
+        kind: n.kind,
+        disk_size: n.total_disk_size,
+        used_percent,
+        file_count: n.file_count,
+        latest_mtime: n.latest_mtime,
+        is_reparse_point: n.is_reparse_point,
+        can_drill_down: n.kind == NodeKind::Directory && !n.children.is_empty(),
+        semantic,
+        top_exts,
+    })
+}
+
+#[tauri::command]
+pub fn get_all_green_candidates(
+    state: State<'_, Arc<AppState>>,
+) -> Result<Vec<CleanCandidateItem>, String> {
+    let guard = state.tree.read();
+    let store = guard.as_ref().ok_or_else(|| "尚未完成磁盘扫描".to_string())?;
+
+    let raw: Vec<(NodeId, String, u64)> = store
+        .nodes()
+        .iter()
+        .filter(|n| {
+            n.id != store.root_id()
+                && n.semantic.risk_level.is_green()
+                && n.total_disk_size > 0
+                && !n.is_reparse_point
+        })
+        .map(|n| (n.id, store.full_path(n.id), n.total_disk_size))
+        .collect();
+
+    let deduped = dedupe_parent_child_paths(&raw);
+    let mut items: Vec<CleanCandidateItem> = deduped
+        .into_iter()
+        .map(|(node_id, full_path, disk_size)| {
+            let n = store.node(node_id);
+            let display_name = if n.semantic.display_name.is_empty() {
+                n.name.to_string()
+            } else {
+                n.semantic.display_name.clone()
+            };
+            CleanCandidateItem {
+                node_id,
+                display_name,
+                full_path,
+                disk_size,
+            }
+        })
+        .collect();
+
+    items.sort_by(|a, b| b.disk_size.cmp(&a.disk_size));
+    Ok(items)
 }
