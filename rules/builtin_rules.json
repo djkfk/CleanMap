@@ -1,0 +1,665 @@
+{
+  "version": "1.0.0",
+  "rules": [
+    {
+      "id": "win_root",
+      "anchor": "SYSTEM_ROOT",
+      "relPath": "",
+      "displayName": "Windows 系统核心目录",
+      "vendor": "Microsoft Windows",
+      "riskLevel": { "kind": "red" },
+      "whatIsIt": "Windows 操作系统的核心运行目录，包含系统内核、驱动程序和基础服务组件。",
+      "impactOfDelete": "严禁删除！任何人为删改都可能导致电脑蓝屏、无法开机或软件异常崩溃。"
+    },
+    {
+      "id": "win_winsxs",
+      "anchor": "SYSTEM_ROOT",
+      "relPath": "WinSxS",
+      "displayName": "Windows 系统组件库 (WinSxS)",
+      "vendor": "Microsoft Windows",
+      "riskLevel": { "kind": "red" },
+      "whatIsIt": "存放系统各个版本的底层组件、系统更新回滚备份以及硬链接映射。",
+      "impactOfDelete": "严禁删除！删除后会导致系统更新失败、功能组件丢失甚至无法启动（其真实体积已通过硬链接去重，无需人工清理）。"
+    },
+    {
+      "id": "win_system32",
+      "anchor": "SYSTEM_ROOT",
+      "relPath": "System32",
+      "displayName": "Windows 核心系统库 (System32)",
+      "vendor": "Microsoft Windows",
+      "riskLevel": { "kind": "red" },
+      "whatIsIt": "存放 64 位 Windows 核心动态链接库与系统指令程序。",
+      "impactOfDelete": "严禁删除！系统与所有软件都依赖此目录，删掉电脑会立即瘫痪。"
+    },
+    {
+      "id": "win_syswow64",
+      "anchor": "SYSTEM_ROOT",
+      "relPath": "SysWOW64",
+      "displayName": "Windows 32位兼容组件库",
+      "vendor": "Microsoft Windows",
+      "riskLevel": { "kind": "red" },
+      "whatIsIt": "让 64 位 Windows 能够运行传统 32 位软件的核心兼容层。",
+      "impactOfDelete": "严禁删除！删除后大量常用桌面软件将无法打开。"
+    },
+    {
+      "id": "win_program_files",
+      "anchor": "PROGRAM_FILES",
+      "relPath": "",
+      "displayName": "已安装 64 位软件程序目录",
+      "vendor": "Windows 应用安装区",
+      "riskLevel": { "kind": "red" },
+      "whatIsIt": "您电脑上安装的各类 64 位大型软件（如 Office、浏览器、专业工具）主程序位置。",
+      "impactOfDelete": "禁止直接整夹删除！如需清理某款不需要的软件，请通过 Windows 设置【应用与功能】正常卸载。"
+    },
+    {
+      "id": "win_program_files_x86",
+      "anchor": "PROGRAM_FILES_X86",
+      "relPath": "",
+      "displayName": "已安装 32 位软件程序目录",
+      "vendor": "Windows 应用安装区",
+      "riskLevel": { "kind": "red" },
+      "whatIsIt": "存放您安装的 32 位桌面软件（如部分常用客户端、银行控件与办公软件）主程序。",
+      "impactOfDelete": "禁止直接整夹删除！直接删除会导致软件损坏、快捷方式失效且残余注册表报错。"
+    },
+    {
+      "id": "win_svi",
+      "anchor": "SYSTEM_DRIVE",
+      "relPath": "System Volume Information",
+      "displayName": "系统还原点与卷影副本",
+      "vendor": "Microsoft Windows",
+      "riskLevel": { "kind": "red" },
+      "whatIsIt": "Windows 自动保存的系统还原点、磁盘索引与卷影备份数据。",
+      "impactOfDelete": "系统保护禁区！仅能通过 Windows 自带“系统保护”设置按需缩减配额。"
+    },
+    {
+      "id": "win_recovery",
+      "anchor": "SYSTEM_DRIVE",
+      "relPath": "Recovery",
+      "displayName": "Windows 系统修复恢复区",
+      "vendor": "Microsoft Windows",
+      "riskLevel": { "kind": "red" },
+      "whatIsIt": "电脑无法正常进入系统时用于自动修复、重置电脑的 WinRE 恢复环境。",
+      "impactOfDelete": "严禁删除！删掉后电脑遇到系统故障将无法使用内置修复与重置功能。"
+    },
+    {
+      "id": "win_hiberfil",
+      "anchor": "SYSTEM_DRIVE",
+      "relPath": "hiberfil.sys",
+      "displayName": "系统休眠镜像文件 (hiberfil.sys)",
+      "vendor": "Microsoft Windows",
+      "riskLevel": { "kind": "red" },
+      "whatIsIt": "电脑进入“休眠”或开启“快速启动”时，把当前内存完整保存下来的系统文件。",
+      "impactOfDelete": "受系统内核锁死，不能直接删。若平时不用休眠功能，可通过管理员命令 powercfg -h off 安全关闭释放。"
+    },
+    {
+      "id": "win_pagefile",
+      "anchor": "SYSTEM_DRIVE",
+      "relPath": "pagefile.sys",
+      "displayName": "Windows 虚拟内存文件 (pagefile.sys)",
+      "vendor": "Microsoft Windows",
+      "riskLevel": { "kind": "red" },
+      "whatIsIt": "物理内存不足时，Windows 借用硬盘空间充当临时扩展内存的核心文件。",
+      "impactOfDelete": "严禁删除！系统正在独占使用，强行关闭虚拟内存容易导致大型软件闪退。"
+    },
+    {
+      "id": "win_swapfile",
+      "anchor": "SYSTEM_DRIVE",
+      "relPath": "swapfile.sys",
+      "displayName": "现代应用交换内存文件 (swapfile.sys)",
+      "vendor": "Microsoft Windows",
+      "riskLevel": { "kind": "red" },
+      "whatIsIt": "Windows 10/11 为后台挂起现代应用保留的轻量内存交换文件。",
+      "impactOfDelete": "受系统内核独占保护，无需人工处理。"
+    },
+    {
+      "id": "win_recycle_bin",
+      "anchor": "SYSTEM_DRIVE",
+      "relPath": "$Recycle.Bin",
+      "displayName": "系统回收站暂存区",
+      "vendor": "Microsoft Windows",
+      "riskLevel": { "kind": "recycleBin" },
+      "whatIsIt": "存放您日常删除或通过本工具安全移入回收站、但尚未彻底清空的文件。",
+      "impactOfDelete": "在您确认电脑正常使用几天无误后，可点击右侧按钮打开系统回收站一键清空，届时磁盘可用空间才会真正增大。"
+    },
+    {
+      "id": "win_old",
+      "anchor": "SYSTEM_DRIVE",
+      "relPath": "Windows.old",
+      "displayName": "旧版 Windows 系统升级备份",
+      "vendor": "Microsoft Windows",
+      "riskLevel": { "kind": "yellow", "action": "systemCleanTool" },
+      "whatIsIt": "系统大版本升级后留下的上一版完整系统备份，用于升级后 10 天内回退旧版本。",
+      "impactOfDelete": "若您确认新系统运行正常且不打算退回旧版，请点击右侧按钮调起 Windows 原生磁盘清理工具安全释放（通常可腾出 20~35 GB）。"
+    },
+    {
+      "id": "win_temp",
+      "anchor": "SYSTEM_ROOT",
+      "relPath": "Temp",
+      "displayName": "Windows 系统临时垃圾",
+      "vendor": "Microsoft Windows",
+      "riskLevel": { "kind": "green" },
+      "whatIsIt": "系统和软件在安装、解压、更新过程中产生的临时中转文件。",
+      "impactOfDelete": "完全可以安全清理！正在被某个运行中程序锁定的个别临时文件会自动跳过，不影响电脑正常使用。"
+    },
+    {
+      "id": "win_wu_download",
+      "anchor": "SYSTEM_ROOT",
+      "relPath": "SoftwareDistribution\\Download",
+      "displayName": "Windows 更新安装包缓存",
+      "vendor": "Microsoft Windows",
+      "riskLevel": { "kind": "green" },
+      "whatIsIt": "Windows 自动下载系统补丁时保留的安装包缓存文件。",
+      "impactOfDelete": "完全可以安全清理！已安装完成的补丁不受影响，未完成下载的补丁如有需要系统会重新获取。"
+    },
+    {
+      "id": "user_local_temp",
+      "anchor": "LOCAL_APPDATA",
+      "relPath": "Temp",
+      "displayName": "当前用户应用临时缓存",
+      "vendor": "Windows 用户临时区",
+      "riskLevel": { "kind": "green" },
+      "whatIsIt": "各类软件日常运行、解压缩、预览文档时遗留在本机账户下的临时文件。",
+      "impactOfDelete": "完全安全！清理后可立即释放大量无用垃圾，正在被打开软件占用的单文件会自动跳过。"
+    },
+    {
+      "id": "user_crash_dumps",
+      "anchor": "LOCAL_APPDATA",
+      "relPath": "CrashDumps",
+      "displayName": "程序崩溃转储日志 (.dmp)",
+      "vendor": "Windows 错误报告",
+      "riskLevel": { "kind": "green" },
+      "whatIsIt": "当软件意外闪退崩溃时，系统自动录制的故障内存快照文件，仅供程序员排查 Bug 使用。",
+      "impactOfDelete": "完全安全！对普通用户没有任何用途，删掉不会影响任何软件运行。"
+    },
+    {
+      "id": "user_d3d_cache",
+      "anchor": "LOCAL_APPDATA",
+      "relPath": "D3DSCache",
+      "displayName": "显卡着色器编译缓存",
+      "vendor": "DirectX / 显卡驱动",
+      "riskLevel": { "kind": "green" },
+      "whatIsIt": "游戏和图形软件预先编译的画面着色器缓存。",
+      "impactOfDelete": "可以安全清理，下次打开相关图形程序或游戏时会自动重新生成所需缓存。"
+    },
+    {
+      "id": "user_desktop_root",
+      "anchor": "USER_DESKTOP",
+      "relPath": "",
+      "displayName": "我的桌面文件夹",
+      "vendor": "个人重要资产",
+      "riskLevel": { "kind": "yellow", "action": "guideOnly" },
+      "whatIsIt": "存放您摆放在电脑桌面上的所有文件、表格与快捷方式。",
+      "impactOfDelete": "严禁整夹直接删除！建议双击展开查看内部有哪些超大文件，或按右侧指引将桌面/文档迁移到 D 盘。"
+    },
+    {
+      "id": "user_documents_root",
+      "anchor": "USER_DOCUMENTS",
+      "relPath": "",
+      "displayName": "我的文档文件夹",
+      "vendor": "个人重要资产",
+      "riskLevel": { "kind": "yellow", "action": "guideOnly" },
+      "whatIsIt": "系统默认保存个人工作文档、微信/QQ 聊天记录及部分软件存档的目录。",
+      "impactOfDelete": "严禁整夹直接删除！请双击下钻查看具体占空间的子目录后再分别处置。"
+    },
+    {
+      "id": "wechat_x_root",
+      "anchor": "FP_WECHAT_X",
+      "relPath": "",
+      "displayName": "微信电脑版全部个人数据 (新版)",
+      "vendor": "微信 (腾讯科技)",
+      "riskLevel": { "kind": "yellow", "action": "guideOnly" },
+      "whatIsIt": "包含您的微信聊天记录、好友图片、视频、工作文件以及小程序缓存。",
+      "impactOfDelete": "千万不要整夹直接删除，否则全部聊天记录与文件都会丢失！请点击右侧【3 步官方无损搬家教程】把微信数据移到 D 盘，或双击进入清理其中的绿色缓存项。",
+      "migrationGuideSlug": "wechat"
+    },
+    {
+      "id": "wechat_x_db",
+      "anchor": "FP_WECHAT_X",
+      "relPath": "*/db_storage",
+      "displayName": "微信聊天记录核心数据库",
+      "vendor": "微信 (腾讯科技)",
+      "riskLevel": { "kind": "yellow", "action": "guideOnly" },
+      "whatIsIt": "加密保存您电脑端所有微信文字聊天记录和联系人关系。",
+      "impactOfDelete": "删除将导致该账号本地聊天记录清空！如需腾出 C 盘空间，请用微信内置【更改文件存储位置】一键无损搬到 D 盘。",
+      "migrationGuideSlug": "wechat"
+    },
+    {
+      "id": "wechat_x_msg",
+      "anchor": "FP_WECHAT_X",
+      "relPath": "*/msg",
+      "displayName": "微信收发的图片、视频与文件",
+      "vendor": "微信 (腾讯科技)",
+      "riskLevel": { "kind": "yellow", "action": "guideOnly" },
+      "whatIsIt": "平时在微信群和好友聊天中接收、查看过的图片、短视频、PDF 和 Office 文件都在这里。",
+      "impactOfDelete": "直接删掉会导致旧聊天图片和文件打不开！推荐使用微信内置搬家功能整个转移到 D 盘。",
+      "migrationGuideSlug": "wechat"
+    },
+    {
+      "id": "wechat_x_cache",
+      "anchor": "FP_WECHAT_X",
+      "relPath": "*/cache",
+      "displayName": "微信网页与临时解码缓存",
+      "vendor": "微信 (腾讯科技)",
+      "riskLevel": { "kind": "green" },
+      "whatIsIt": "在电脑微信里浏览公众号文章、朋友圈或预览网页时留下的临时缓存文件。",
+      "impactOfDelete": "完全安全！不会删除任何聊天记录、好友图片或工作文档。"
+    },
+    {
+      "id": "wechat_x_all_users",
+      "anchor": "FP_WECHAT_X",
+      "relPath": "all_users",
+      "displayName": "微信公共登录界面缓存",
+      "vendor": "微信 (腾讯科技)",
+      "riskLevel": { "kind": "green" },
+      "whatIsIt": "存放微信登录界面头像、公共资源和内置小程序基础缓存。",
+      "impactOfDelete": "可以安全清理，不影响任何个人聊天数据。"
+    },
+    {
+      "id": "wechat_x_radium",
+      "anchor": "FP_WECHAT_X",
+      "relPath": "radium",
+      "displayName": "微信内置小程序与网页引擎缓存",
+      "vendor": "微信 (腾讯科技)",
+      "riskLevel": { "kind": "green" },
+      "whatIsIt": "电脑微信内打开小程序、公众号视频号时使用的临时缓存。",
+      "impactOfDelete": "完全安全！清理后不会影响您的聊天记录和已接收文档。"
+    },
+    {
+      "id": "wechat_c_root",
+      "anchor": "FP_WECHAT_CLASSIC",
+      "relPath": "",
+      "displayName": "微信电脑版全部个人数据 (经典版)",
+      "vendor": "微信 (腾讯科技)",
+      "riskLevel": { "kind": "yellow", "action": "guideOnly" },
+      "whatIsIt": "存放微信历史聊天数据库、收发的图片视频文档与小程序缓存。",
+      "impactOfDelete": "切勿直接整夹删除！请按右侧【3 步官方无损搬家教程】把微信文件夹迁往 D 盘，或双击进入仅清理绿色缓存。",
+      "migrationGuideSlug": "wechat"
+    },
+    {
+      "id": "wechat_c_filestorage",
+      "anchor": "FP_WECHAT_CLASSIC",
+      "relPath": "*/FileStorage",
+      "displayName": "微信聊天图片、视频与文件档案",
+      "vendor": "微信 (腾讯科技)",
+      "riskLevel": { "kind": "yellow", "action": "guideOnly" },
+      "whatIsIt": "保存聊天中接收和发送的全部照片、视频、语音及各类工作文档。",
+      "impactOfDelete": "删掉会造成历史收发文件丢失！强烈建议使用微信官方【设置 → 文件管理 → 更改】无损迁移。",
+      "migrationGuideSlug": "wechat"
+    },
+    {
+      "id": "wechat_c_applet",
+      "anchor": "FP_WECHAT_CLASSIC",
+      "relPath": "Applet",
+      "displayName": "微信小程序运行缓存",
+      "vendor": "微信 (腾讯科技)",
+      "riskLevel": { "kind": "green" },
+      "whatIsIt": "在电脑微信上点开各类小程序时自动下载的小程序代码包和临时图片缓存。",
+      "impactOfDelete": "完全安全！不会丢失聊天记录，下次打开对应小程序时会自动重新加载。"
+    },
+    {
+      "id": "wechat_c_wmpf",
+      "anchor": "FP_WECHAT_CLASSIC",
+      "relPath": "WMPF",
+      "displayName": "微信小程序浏览器引擎缓存",
+      "vendor": "微信 (腾讯科技)",
+      "riskLevel": { "kind": "green" },
+      "whatIsIt": "微信小程序底层渲染引擎留下的网页缓存垃圾。",
+      "impactOfDelete": "完全安全，放心清理！"
+    },
+    {
+      "id": "ntqq_root",
+      "anchor": "FP_NTQQ",
+      "relPath": "",
+      "displayName": "新版 QQ (NTQQ) 个人数据目录",
+      "vendor": "腾讯 QQ",
+      "riskLevel": { "kind": "yellow", "action": "guideOnly" },
+      "whatIsIt": "存放新版电脑 QQ 的本地聊天消息库、收发文件与图片视频。",
+      "impactOfDelete": "请勿直接整夹删除以免丢失聊天记录！请参考右侧【QQ 官方安全搬家教程】迁移至 D 盘。",
+      "migrationGuideSlug": "qq"
+    },
+    {
+      "id": "ntqq_db",
+      "anchor": "FP_NTQQ",
+      "relPath": "*/nt_db",
+      "displayName": "新版 QQ 聊天消息数据库",
+      "vendor": "腾讯 QQ",
+      "riskLevel": { "kind": "yellow", "action": "guideOnly" },
+      "whatIsIt": "保存新版 QQ 的本地聊天文字记录与索引。",
+      "impactOfDelete": "删除将清空本地 QQ 聊天记录，请使用 QQ 设置中的存储路径更改功能搬家。",
+      "migrationGuideSlug": "qq"
+    },
+    {
+      "id": "ntqq_data",
+      "anchor": "FP_NTQQ",
+      "relPath": "*/nt_data",
+      "displayName": "新版 QQ 收发图片、视频与文件",
+      "vendor": "腾讯 QQ",
+      "riskLevel": { "kind": "yellow", "action": "guideOnly" },
+      "whatIsIt": "保存 QQ 群聊与好友之间收发的原图、视频及文件附件。",
+      "impactOfDelete": "删除会导致历史图片和文件过期无法查看，建议使用 QQ 官方搬家功能迁移。",
+      "migrationGuideSlug": "qq"
+    },
+    {
+      "id": "ntqq_temp",
+      "anchor": "FP_NTQQ",
+      "relPath": "*/nt_temp",
+      "displayName": "新版 QQ 临时预览缓存",
+      "vendor": "腾讯 QQ",
+      "riskLevel": { "kind": "green" },
+      "whatIsIt": "QQ 浏览动态、预览网页和下载过程中的临时缓存文件。",
+      "impactOfDelete": "完全安全，不会删除聊天记录与收发文件。"
+    },
+    {
+      "id": "qq_classic_root",
+      "anchor": "FP_QQ_CLASSIC",
+      "relPath": "",
+      "displayName": "经典版 QQ 个人数据目录",
+      "vendor": "腾讯 QQ",
+      "riskLevel": { "kind": "yellow", "action": "guideOnly" },
+      "whatIsIt": "存放经典版 QQ 的聊天记录库、表情包和接收文件。",
+      "impactOfDelete": "请勿直接删除！请通过 QQ【设置 → 文件管理 → 更改目录】安全搬家到 D 盘。",
+      "migrationGuideSlug": "qq"
+    },
+    {
+      "id": "wxwork_docs",
+      "anchor": "USER_DOCUMENTS",
+      "relPath": "WXWork",
+      "displayName": "企业微信工作消息与文件",
+      "vendor": "企业微信 (腾讯科技)",
+      "riskLevel": { "kind": "yellow", "action": "guideOnly" },
+      "whatIsIt": "保存您在企业微信上收发的工作文档、群聊记录和同事传输的附件。",
+      "impactOfDelete": "涉及工作资料，严禁盲目删除！建议在企业微信【设置 → 文档/文件管理】中变更保存路径至 D 盘。",
+      "migrationGuideSlug": "wechat"
+    },
+    {
+      "id": "dingtalk_roaming",
+      "anchor": "APPDATA",
+      "relPath": "DingTalk",
+      "displayName": "钉钉办公客户端数据与缓存",
+      "vendor": "钉钉 (阿里巴巴)",
+      "riskLevel": { "kind": "yellow", "action": "confirmRecycle" },
+      "whatIsIt": "存放钉钉办公客户端的本地缓存、会议记录与历史文件索引。",
+      "impactOfDelete": "建议先打开确认或前往钉钉设置更改缓存目录；如仅存旧缓存需清理可二次确认移入回收站。"
+    },
+    {
+      "id": "feishu_local",
+      "anchor": "LOCAL_APPDATA",
+      "relPath": "Feishu",
+      "displayName": "飞书客户端本地数据与缓存",
+      "vendor": "飞书 (字节跳动)",
+      "riskLevel": { "kind": "yellow", "action": "confirmRecycle" },
+      "whatIsIt": "存放飞书客户端的离线文档索引、网页缓存与登录配置。",
+      "impactOfDelete": "飞书数据多已云端同步，但清理本地目录后可能需要重新登录并重新缓存离线文档。"
+    },
+    {
+      "id": "wps_cache",
+      "anchor": "LOCAL_APPDATA",
+      "relPath": "Kingsoft\\WPS Office",
+      "displayName": "WPS Office 离线组件与缓存",
+      "vendor": "金山办公 WPS",
+      "riskLevel": { "kind": "yellow", "action": "confirmRecycle" },
+      "whatIsIt": "存放 WPS 安装更新包、模板缓存及历史打开文档的本地副本。",
+      "impactOfDelete": "不会删除您保存在桌面或文档中的原文件，但会重置部分 WPS 本地个性化插件缓存。"
+    },
+    {
+      "id": "wps_addons_cache",
+      "anchor": "APPDATA",
+      "relPath": "kingsoft\\wps\\addons\\pool",
+      "displayName": "WPS 插件下载缓存池",
+      "vendor": "金山办公 WPS",
+      "riskLevel": { "kind": "green" },
+      "whatIsIt": "WPS 内置小工具（如 PDF 转换、模板组件）的离线下载缓存池。",
+      "impactOfDelete": "完全安全！不影响您保存的任何 Word/Excel/PPT 文档。"
+    },
+    {
+      "id": "edge_userdata",
+      "anchor": "LOCAL_APPDATA",
+      "relPath": "Microsoft\\Edge\\User Data",
+      "displayName": "Edge 浏览器个人资料库 (含密码/书签)",
+      "vendor": "Microsoft Edge",
+      "riskLevel": { "kind": "red" },
+      "whatIsIt": "保存您在 Edge 浏览器中记住的网站密码、收藏夹书签和登录 Cookie。",
+      "impactOfDelete": "系统保护！不可整夹删除，请双击进入仅勾选下方的绿色【网页缓存】子项。"
+    },
+    {
+      "id": "edge_cache",
+      "anchor": "LOCAL_APPDATA",
+      "relPath": "Microsoft\\Edge\\User Data\\*\\Cache",
+      "displayName": "Edge 浏览器网页缓存",
+      "vendor": "Microsoft Edge",
+      "riskLevel": { "kind": "green" },
+      "whatIsIt": "平时用 Edge 逛网页、看视频时缓存在本地的图片、网页脚本等临时文件。",
+      "impactOfDelete": "完全安全！绝不会删掉您的收藏夹书签、保存密码或网站登录状态。"
+    },
+    {
+      "id": "edge_code_cache",
+      "anchor": "LOCAL_APPDATA",
+      "relPath": "Microsoft\\Edge\\User Data\\*\\Code Cache",
+      "displayName": "Edge 浏览器网页脚本加速缓存",
+      "vendor": "Microsoft Edge",
+      "riskLevel": { "kind": "green" },
+      "whatIsIt": "Edge 为加快常访问网页打开速度生成的脚本编译缓存。",
+      "impactOfDelete": "完全安全，删掉不影响书签与密码。"
+    },
+    {
+      "id": "edge_gpu_cache",
+      "anchor": "LOCAL_APPDATA",
+      "relPath": "Microsoft\\Edge\\User Data\\*\\GPUCache",
+      "displayName": "Edge 浏览器画面渲染缓存",
+      "vendor": "Microsoft Edge",
+      "riskLevel": { "kind": "green" },
+      "whatIsIt": "Edge 调用显卡渲染网页画面时产生的临时图形缓存。",
+      "impactOfDelete": "完全安全，随时可清。"
+    },
+    {
+      "id": "edge_sw_cache",
+      "anchor": "LOCAL_APPDATA",
+      "relPath": "Microsoft\\Edge\\User Data\\*\\Service Worker\\CacheStorage",
+      "displayName": "Edge 网页离线资源缓存",
+      "vendor": "Microsoft Edge",
+      "riskLevel": { "kind": "green" },
+      "whatIsIt": "部分大型网页应用（如在线文档、网盘网页版）缓存在本地的静态资源。",
+      "impactOfDelete": "完全安全，不影响登录账号与书签。"
+    },
+    {
+      "id": "chrome_userdata",
+      "anchor": "LOCAL_APPDATA",
+      "relPath": "Google\\Chrome\\User Data",
+      "displayName": "Chrome 浏览器个人资料库 (含密码/书签)",
+      "vendor": "Google Chrome",
+      "riskLevel": { "kind": "red" },
+      "whatIsIt": "存放 Chrome 浏览器的全部扩展插件、收藏夹书签和已保存密码。",
+      "impactOfDelete": "保护禁区！请双击进入内部仅清理绿色的网页缓存子项。"
+    },
+    {
+      "id": "chrome_cache",
+      "anchor": "LOCAL_APPDATA",
+      "relPath": "Google\\Chrome\\User Data\\*\\Cache",
+      "displayName": "Chrome 浏览器网页缓存",
+      "vendor": "Google Chrome",
+      "riskLevel": { "kind": "green" },
+      "whatIsIt": "Chrome 浏览网页留下的图片、视频碎片和网页临时资源。",
+      "impactOfDelete": "完全安全！不会影响您的收藏夹书签和自动填充密码。"
+    },
+    {
+      "id": "chrome_code_cache",
+      "anchor": "LOCAL_APPDATA",
+      "relPath": "Google\\Chrome\\User Data\\*\\Code Cache",
+      "displayName": "Chrome 浏览器网页脚本缓存",
+      "vendor": "Google Chrome",
+      "riskLevel": { "kind": "green" },
+      "whatIsIt": "Chrome 为常用网页生成的加速运行缓存。",
+      "impactOfDelete": "完全安全，放心清理。"
+    },
+    {
+      "id": "qqbrowser_cache",
+      "anchor": "LOCAL_APPDATA",
+      "relPath": "Tencent\\QQBrowser\\User Data\\*\\Cache",
+      "displayName": "QQ 浏览器网页缓存",
+      "vendor": "QQ 浏览器 (腾讯)",
+      "riskLevel": { "kind": "green" },
+      "whatIsIt": "QQ 浏览器上网冲浪产生的临时网页与图片缓存。",
+      "impactOfDelete": "完全安全，不清除收藏夹与账号密码。"
+    },
+    {
+      "id": "360se_cache",
+      "anchor": "APPDATA",
+      "relPath": "360se6\\User Data\\*\\Cache",
+      "displayName": "360 安全浏览器网页缓存",
+      "vendor": "360 浏览器",
+      "riskLevel": { "kind": "green" },
+      "whatIsIt": "360 安全浏览器日常访问网页产生的缓存图片与临时文件。",
+      "impactOfDelete": "完全安全，不影响收藏夹与登录记录。"
+    },
+    {
+      "id": "quark_cache",
+      "anchor": "LOCAL_APPDATA",
+      "relPath": "Quark\\User Data\\*\\Cache",
+      "displayName": "夸克 PC 版浏览器网页缓存",
+      "vendor": "夸克 (阿里巴巴)",
+      "riskLevel": { "kind": "green" },
+      "whatIsIt": "夸克桌面客户端浏览网页产生的临时资源缓存。",
+      "impactOfDelete": "完全安全，可随时清理。"
+    },
+    {
+      "id": "baidunetdisk_roaming",
+      "anchor": "APPDATA",
+      "relPath": "baidu\\BaiduNetdisk",
+      "displayName": "百度网盘客户端本地数据与缓存",
+      "vendor": "百度网盘",
+      "riskLevel": { "kind": "yellow", "action": "confirmRecycle" },
+      "whatIsIt": "存放百度网盘的下载任务列表、预览图片缓存与传输数据库。",
+      "impactOfDelete": "不会影响您网盘云端存储的文件，但会清理未完成的本地下载队列记录。"
+    },
+    {
+      "id": "thunder_cache",
+      "anchor": "LOCAL_APPDATA",
+      "relPath": "Thunder Network",
+      "displayName": "迅雷客户端缓存与组件数据",
+      "vendor": "迅雷",
+      "riskLevel": { "kind": "green" },
+      "whatIsIt": "迅雷运行过程中产生的界面缓存、广告预加载资源与临时日志。",
+      "impactOfDelete": "可以安全清理！不会删掉您自己指定路径下载保存的电影或软件。"
+    },
+    {
+      "id": "netease_cloudmusic_cache",
+      "anchor": "LOCAL_APPDATA",
+      "relPath": "Netease\\CloudMusic\\Cache",
+      "displayName": "网易云音乐试听缓存",
+      "vendor": "网易云音乐",
+      "riskLevel": { "kind": "green" },
+      "whatIsIt": "在线听歌时自动缓存在本地的歌曲音频缓存与专辑封面缓存。",
+      "impactOfDelete": "完全安全！不会删掉您的歌单或已购买/下载的本地音乐，只是清理线上听歌的旧缓存。"
+    },
+    {
+      "id": "qqmusic_cache",
+      "anchor": "APPDATA",
+      "relPath": "Tencent\\QQMusic\\Cache",
+      "displayName": "QQ 音乐在线听歌缓存",
+      "vendor": "QQ 音乐 (腾讯)",
+      "riskLevel": { "kind": "green" },
+      "whatIsIt": "在线播放音乐时保存在 C 盘的无损/高清音频缓存。",
+      "impactOfDelete": "完全安全！不删个人歌单，下次听对应歌曲时重新在线缓冲即可。"
+    },
+    {
+      "id": "kugou_cache",
+      "anchor": "APPDATA",
+      "relPath": "KuGou8\\Cache",
+      "displayName": "酷狗音乐试听缓存",
+      "vendor": "酷狗音乐",
+      "riskLevel": { "kind": "green" },
+      "whatIsIt": "酷狗客户端播放音乐和 MV 时产生的临时媒体缓存。",
+      "impactOfDelete": "完全安全，放心清理！"
+    },
+    {
+      "id": "iqiyi_cache",
+      "anchor": "APPDATA",
+      "relPath": "IQIYI Video\\GeePlayer\\Cache",
+      "displayName": "爱奇艺客户端视频缓存",
+      "vendor": "爱奇艺",
+      "riskLevel": { "kind": "green" },
+      "whatIsIt": "爱奇艺桌面端追剧看电影时提前缓冲的碎片视频缓存。",
+      "impactOfDelete": "完全安全！只清观看缓冲垃圾，不影响追剧记录。"
+    },
+    {
+      "id": "qqlive_cache",
+      "anchor": "APPDATA",
+      "relPath": "Tencent\\QQLive\\Cache",
+      "displayName": "腾讯视频客户端缓冲缓存",
+      "vendor": "腾讯视频",
+      "riskLevel": { "kind": "green" },
+      "whatIsIt": "腾讯视频电脑客户端观看影视时留下的视频分段缓存与封面图。",
+      "impactOfDelete": "完全安全，不影响会员账号与观影历史。"
+    },
+    {
+      "id": "bilibili_cache",
+      "anchor": "LOCAL_APPDATA",
+      "relPath": "bilibili",
+      "displayName": "哔哩哔哩 (B站) 客户端缓存",
+      "vendor": "哔哩哔哩",
+      "riskLevel": { "kind": "green" },
+      "whatIsIt": "B 站电脑客户端播放视频、弹幕和加载封面的本地缓存数据。",
+      "impactOfDelete": "可以安全清理！如您有主动离线下载的番剧请先确认后再清理。"
+    },
+    {
+      "id": "jianying_cache",
+      "anchor": "LOCAL_APPDATA",
+      "relPath": "JianyingPro\\User Data\\Cache",
+      "displayName": "剪映专业版视频渲染缓存",
+      "vendor": "剪映专业版 (字节跳动)",
+      "riskLevel": { "kind": "green" },
+      "whatIsIt": "剪辑视频时生成的波形图、代理视频及画质渲染临时缓存（常占几十 GB）。",
+      "impactOfDelete": "安全清理！不会删掉您的视频工程草稿或原始素材，下次打开工程如需要会自动重算渲染。"
+    },
+    {
+      "id": "jianying_projects",
+      "anchor": "LOCAL_APPDATA",
+      "relPath": "JianyingPro\\User Data\\Projects",
+      "displayName": "剪映专业版视频工程草稿",
+      "vendor": "剪映专业版 (字节跳动)",
+      "riskLevel": { "kind": "yellow", "action": "guideOnly" },
+      "whatIsIt": "保存着您辛辛苦苦剪辑的视频工程草稿与时间线。",
+      "impactOfDelete": "严禁直接清理！请在剪映软件【全局设置】中修改草稿保存位置到 D 盘。"
+    },
+    {
+      "id": "nvidia_driver_extract",
+      "anchor": "SYSTEM_DRIVE",
+      "relPath": "NVIDIA",
+      "displayName": "NVIDIA 显卡驱动安装包解压残留",
+      "vendor": "NVIDIA",
+      "riskLevel": { "kind": "green" },
+      "whatIsIt": "安装或更新 NVIDIA 显卡驱动时临时解压出来的历史安装包文件夹，装完后即可丢弃。",
+      "impactOfDelete": "完全安全！绝不会影响当前已安装好的显卡驱动正常工作。"
+    },
+    {
+      "id": "nvidia_downloader",
+      "anchor": "PROGRAM_DATA",
+      "relPath": "NVIDIA Corporation\\Downloader",
+      "displayName": "NVIDIA 驱动更新下载残留",
+      "vendor": "NVIDIA",
+      "riskLevel": { "kind": "green" },
+      "whatIsIt": "GeForce Experience 自动下载的旧版显卡驱动安装文件。",
+      "impactOfDelete": "完全安全，放心清理以释放数 GB 空间。"
+    },
+    {
+      "id": "pnpm_store_cache",
+      "anchor": "LOCAL_APPDATA",
+      "relPath": "pnpm\\store",
+      "displayName": "pnpm 开发者依赖缓存仓库",
+      "vendor": "前端开发工具",
+      "riskLevel": { "kind": "green" },
+      "whatIsIt": "Node.js 包管理器 pnpm 在本地缓存的依赖包副本。",
+      "impactOfDelete": "可以安全清理（清理后仅在下次重新安装新项目依赖时需要重新下载）。"
+    },
+    {
+      "id": "pip_cache",
+      "anchor": "LOCAL_APPDATA",
+      "relPath": "pip\\cache",
+      "displayName": "Python pip 安装包缓存",
+      "vendor": "Python 开发环境",
+      "riskLevel": { "kind": "green" },
+      "whatIsIt": "使用 pip 安装 Python 工具库时缓存在本地的安装包文件。",
+      "impactOfDelete": "完全安全，不影响已安装的 Python 环境。"
+    }
+  ]
+}
