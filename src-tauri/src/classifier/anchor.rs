@@ -152,14 +152,31 @@ impl AnchorMap {
 
     pub fn for_test(drive: &str) -> Self {
         let d = drive.trim_end_matches(['\\', '/']);
+        Self::for_profile_parts(d, &format!("{d}\\Users\\TestUser"), "TestUser")
+    }
+
+    pub fn for_path_for_test(user_profile_path: &str) -> Self {
+        let p = user_profile_path.trim_end_matches(['\\', '/']);
+        let drive = if p.len() >= 2 && p.as_bytes()[1] == b':' {
+            &p[..2]
+        } else {
+            "C:"
+        };
+        let user_name = std::path::Path::new(p)
+            .file_name()
+            .map(|n| n.to_string_lossy().to_string())
+            .unwrap_or_else(|| "User".to_string());
+        Self::for_profile_parts(drive, p, &user_name)
+    }
+
+    fn for_profile_parts(d: &str, user_profile: &str, user_name: &str) -> Self {
         let mut anchors = HashMap::new();
-        let user_profile = format!("{d}\\Users\\TestUser");
         anchors.insert("SYSTEM_DRIVE".to_string(), normalize_win_path(d));
         anchors.insert("SYSTEM_ROOT".to_string(), normalize_win_path(&format!("{d}\\Windows")));
         anchors.insert("PROGRAM_FILES".to_string(), normalize_win_path(&format!("{d}\\Program Files")));
         anchors.insert("PROGRAM_FILES_X86".to_string(), normalize_win_path(&format!("{d}\\Program Files (x86)")));
         anchors.insert("PROGRAM_DATA".to_string(), normalize_win_path(&format!("{d}\\ProgramData")));
-        anchors.insert("USER_PROFILE".to_string(), normalize_win_path(&user_profile));
+        anchors.insert("USER_PROFILE".to_string(), normalize_win_path(user_profile));
         anchors.insert("LOCAL_APPDATA".to_string(), normalize_win_path(&format!("{user_profile}\\AppData\\Local")));
         anchors.insert("APPDATA".to_string(), normalize_win_path(&format!("{user_profile}\\AppData\\Roaming")));
         anchors.insert("USER_DESKTOP".to_string(), normalize_win_path(&format!("{user_profile}\\Desktop")));
@@ -168,8 +185,8 @@ impl AnchorMap {
         anchors.insert("USER_PICTURES".to_string(), normalize_win_path(&format!("{user_profile}\\Pictures")));
         Self {
             anchors,
-            user_profile_raw: user_profile,
-            user_name: "TestUser".to_string(),
+            user_profile_raw: user_profile.to_string(),
+            user_name: user_name.to_string(),
         }
     }
 
