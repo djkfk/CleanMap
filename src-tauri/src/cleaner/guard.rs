@@ -32,18 +32,28 @@ pub fn resolve_full_path_win32(raw_path: &str) -> Result<String, GuardError> {
     if trimmed.is_empty() {
         return Err(GuardError::InvalidPath(raw_path.to_string()));
     }
+    let normalized_slashes = trimmed.replace('/', "\\");
+    if normalized_slashes.starts_with(r"\\.\")
+        || normalized_slashes.to_ascii_lowercase().starts_with(r"\\?\unc\")
+        || (normalized_slashes.starts_with(r"\\") && !normalized_slashes.starts_with(r"\\?\"))
+    {
+        return Err(GuardError::ForbiddenPath(raw_path.to_string()));
+    }
     // 剥离 \\?\ 前缀后再交给 GetFullPathNameW，确保 .. 路径穿越被真实消解
-    let without_ext = trimmed
+    let without_ext = normalized_slashes
         .strip_prefix(r"\\?\")
-        .unwrap_or(trimmed)
-        .replace('/', "\\");
-    let wide = to_wide_null(&without_ext);
+        .unwrap_or(&normalized_slashes);
+    let wide = to_wide_null(without_ext);
     let mut buf = [0u16; 1024];
     let len = unsafe { GetFullPathNameW(PCWSTR(wide.as_ptr()), Some(&mut buf), None) } as usize;
     if len == 0 || len >= buf.len() {
         return Err(GuardError::InvalidPath(raw_path.to_string()));
     }
     let resolved = String::from_utf16_lossy(&buf[..len]);
+    let rb = resolved.as_bytes();
+    if rb.len() < 3 || !rb[0].is_ascii_alphabetic() || rb[1] != b':' || rb[2] != b'\\' {
+        return Err(GuardError::ForbiddenPath(resolved));
+    }
     Ok(resolved)
 }
 
@@ -165,6 +175,8 @@ mod tests {
             r"c:\windows\system32",
             r"C:\Windows\Temp\..\..\Windows\WinSxS",
             r"\\?\C:\Program Files (x86)\",
+            r"\\.\C:\Windows\System32",
+            r"\\.\C:\Users\TestUser\AppData\Local\Temp",
             &format!(r"{}\Desktop", anchors.user_profile_raw),
             r"C:\Windows.old",
         ];

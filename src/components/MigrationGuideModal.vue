@@ -44,6 +44,11 @@ const stepTexts = computed(() =>
       class="w-full h-auto rounded-lg bg-white border border-amber-100"
       aria-label="官方无损搬家三步示意图"
     >
+      <defs>
+        <marker id="arrow" markerWidth="6" markerHeight="6" refX="5" refY="3" orient="auto">
+          <path d="M0,0 L6,3 L0,6 Z" fill="#d97706" />
+        </marker>
+      </defs>
       <rect x="8" y="10" width="84" height="54" rx="8" fill="#fef3c7" stroke="#f59e0b" />
       <text x="50" y="30" text-anchor="middle" font-size="11" font-weight="700" fill="#92400e">1. 打开设置</text>
       <text x="50" y="48" text-anchor="middle" font-size="10" fill="#78350f">左下角菜单</text>

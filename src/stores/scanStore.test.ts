@@ -1,10 +1,24 @@
 import { beforeEach, describe, expect, it } from "vitest";
 import { createPinia, setActivePinia } from "pinia";
+import { useCartStore } from "./cartStore";
 import { useScanStore } from "./scanStore";
 
 describe("scanStore", () => {
   beforeEach(() => {
     setActivePinia(createPinia());
+  });
+
+  it("test_rescan_clears_stale_cart_items", async () => {
+    const scan = useScanStore();
+    const cart = useCartStore();
+    cart.toggleGreenItem(
+      { nodeId: 99, displayName: "旧缓存", fullPath: "C:\\Temp", diskSize: 1024 },
+      { kind: "green" }
+    );
+    expect(cart.items.length).toBe(1);
+
+    await scan.startScan("C:\\");
+    expect(cart.items.length).toBe(0);
   });
 
   it("test_scan_store_disables_actions_during_scanning_and_handles_l2_update", () => {

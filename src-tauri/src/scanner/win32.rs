@@ -139,18 +139,36 @@ impl HardlinkTracker {
         }
     }
 
-    fn record(&self, file_id: u64, site: HardlinkSite) {
-        if file_id == 0 || site.size == 0 {
+    fn record_batch(&self, items: Vec<(u64, HardlinkSite)>) {
+        if items.is_empty() {
             return;
         }
-        let shard_idx = (file_id as usize) & 63;
-        let mut shard = self.shards[shard_idx].lock();
-        if let Some(first) = shard.get(&file_id) {
+        let mut by_shard: [Vec<(u64, HardlinkSite)>; 64] = std::array::from_fn(|_| Vec::new());
+        for (fid, site) in items {
+            if fid != 0 && site.size > 0 {
+                by_shard[(fid as usize) & 63].push((fid, site));
+            }
+        }
+        let mut new_conflicts = Vec::new();
+        for (idx, bucket) in by_shard.into_iter().enumerate() {
+            if bucket.is_empty() {
+                continue;
+            }
+            let mut shard = self.shards[idx].lock();
+            for (fid, site) in bucket {
+                if let Some(first) = shard.get(&fid) {
+                    new_conflicts.push((fid, first.clone(), site));
+                } else {
+                    shard.insert(fid, site);
+                }
+            }
+        }
+        if !new_conflicts.is_empty() {
             let mut conflicts = self.conflicts.lock();
-            let list = conflicts.entry(file_id).or_insert_with(|| vec![first.clone()]);
-            list.push(site);
-        } else {
-            shard.insert(file_id, site);
+            for (fid, first, site) in new_conflicts {
+                let list = conflicts.entry(fid).or_insert_with(|| vec![first]);
+                list.push(site);
+            }
         }
     }
 
@@ -494,7 +512,7 @@ impl DiskScanner for Win32ParallelScanner {
                         if active_tasks.load(Ordering::Acquire) == 0 {
                             break;
                         }
-                        std::thread::yield_now();
+                        std::thread::sleep(Duration::from_micros(200));
                         continue;
                     };
 
@@ -590,9 +608,7 @@ impl DiskScanner for Win32ParallelScanner {
                         }
                     }
 
-                    for (fid, site) in hl_records {
-                        hardlinks.record(fid, site);
-                    }
+                    hardlinks.record_batch(hl_records);
 
                     if !next_queue.is_empty() {
                         active_tasks.fetch_add(next_queue.len(), Ordering::Release);

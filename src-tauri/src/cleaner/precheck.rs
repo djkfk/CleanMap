@@ -5,8 +5,9 @@ use windows::Win32::System::Registry::{
 };
 
 use crate::classifier::anchor::{normalize_win_path, AnchorMap};
-use crate::cleaner::guard::assert_not_hardcoded_forbidden;
-use crate::models::{CleanCandidateItem, NodeKind, PrecheckReport, PrecheckStatus};
+use crate::cleaner::guard::{assert_not_hardcoded_forbidden, assert_not_reparse_point_live};
+use crate::cleaner::recycle::measure_live_path_bytes;
+use crate::models::{CleanCandidateItem, NodeKind, PrecheckReport, PrecheckStatus, RiskLevel, YellowAction};
 use crate::privilege::{query_recycle_bin_bytes, to_wide_null};
 use crate::store::{NodeId, TreeStore};
 
@@ -15,6 +16,7 @@ const MIN_BATCHABLE_QUOTA_BYTES: u64 = 500 * 1024 * 1024;
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum CleanerError {
     NonGreenInCart(NodeId),
+    NodeNotFound(NodeId),
     EmptySelection,
     GuardBlocked(String),
     RecycleFailed(String),
@@ -26,6 +28,7 @@ impl std::fmt::Display for CleanerError {
             CleanerError::NonGreenInCart(id) => {
                 write!(f, "购物车安全隔离拦截：节点 #{id} 不属于纯绿安全缓存")
             }
+            CleanerError::NodeNotFound(id) => write!(f, "节点 #{id} 不存在或已失效，请重新扫描"),
             CleanerError::EmptySelection => write!(f, "待清理清单为空"),
             CleanerError::GuardBlocked(msg) => write!(f, "{msg}"),
             CleanerError::RecycleFailed(msg) => write!(f, "回收站操作失败: {msg}"),
@@ -171,7 +174,9 @@ fn collect_batch_within_limit(
 
     while let Some(id) = queue.first().copied() {
         queue.remove(0);
-        let node = store.node(id);
+        let Some(node) = store.get(id) else {
+            continue;
+        };
         let sz = node.total_disk_size;
         if sz == 0 {
             continue;
@@ -184,15 +189,86 @@ fn collect_batch_within_limit(
         if acc_bytes.saturating_add(sz) <= limit_bytes {
             acc_bytes = acc_bytes.saturating_add(sz);
             paths.push(full_path);
-        } else if node.kind == NodeKind::Directory && !node.children.is_empty() {
-            // 超限目录自动向下拆解其子项，避免“单目录超配额死锁”
-            for &cid in &node.children {
-                queue.push(cid);
+        } else if node.kind == NodeKind::Directory {
+            if !node.children.is_empty() {
+                for &cid in &node.children {
+                    queue.push(cid);
+                }
+            }
+            // 若该目录无树子节点或包含聚合的 <1MB 小文件，补充枚举磁盘直属一级文件贪心装批
+            if let Ok(rd) = std::fs::read_dir(&full_path) {
+                for entry in rd.flatten() {
+                    let p = entry.path();
+                    let p_str = p.to_string_lossy().to_string();
+                    if assert_not_hardcoded_forbidden(&p_str, anchors).is_err()
+                        || assert_not_reparse_point_live(&p_str).is_err()
+                    {
+                        continue;
+                    }
+                    if p.is_file() {
+                        let fsz = measure_live_path_bytes(&p);
+                        if fsz > 0 && acc_bytes.saturating_add(fsz) <= limit_bytes {
+                            acc_bytes = acc_bytes.saturating_add(fsz);
+                            paths.push(p_str);
+                        }
+                    }
+                }
             }
         }
     }
 
     (acc_bytes, paths)
+}
+
+pub fn precheck_single_yellow(
+    store: &TreeStore,
+    node_id: NodeId,
+    anchors: &AnchorMap,
+) -> Result<String, CleanerError> {
+    let drive_root = store.full_path(store.root_id());
+    let quota = query_volume_recycle_quota(&drive_root);
+    precheck_single_yellow_with_quota(store, node_id, anchors, &quota)
+}
+
+pub fn precheck_single_yellow_with_quota(
+    store: &TreeStore,
+    node_id: NodeId,
+    anchors: &AnchorMap,
+    quota: &RecycleQuotaInfo,
+) -> Result<String, CleanerError> {
+    let node = store.get(node_id).ok_or(CleanerError::NodeNotFound(node_id))?;
+    if node.kind == NodeKind::VirtualUnaccounted {
+        return Err(CleanerError::GuardBlocked("虚拟汇总节点不可操作".to_string()));
+    }
+    match node.semantic.risk_level {
+        RiskLevel::Yellow {
+            action: YellowAction::ConfirmRecycle,
+        } => {}
+        _ => {
+            return Err(CleanerError::GuardBlocked(
+                "仅限已通过二次确认的高谨慎单项可执行此操作".to_string(),
+            ))
+        }
+    }
+    let full = store.full_path(node_id);
+    let resolved = assert_not_hardcoded_forbidden(&full, anchors)
+        .map_err(|e| CleanerError::GuardBlocked(e.to_string()))?;
+
+    if quota.nuke_on_delete {
+        return Err(CleanerError::GuardBlocked(
+            "检测到当前分区已关闭系统回收站保护 (NukeOnDelete=1)，已拦截移入操作以防永久删除。".to_string(),
+        ));
+    }
+
+    let raw_available = quota.max_capacity_bytes.saturating_sub(quota.used_bytes);
+    let safe_available = ((raw_available as f64) * 0.9) as u64;
+    if node.total_disk_size > safe_available {
+        return Err(CleanerError::GuardBlocked(
+            "目标体积超出当前分区回收站剩余安全配额，请先打开桌面【回收站】清空旧垃圾后再操作。".to_string(),
+        ));
+    }
+
+    Ok(resolved)
 }
 
 pub fn precheck_cleanup(
@@ -217,7 +293,7 @@ pub fn precheck_cleanup_with_quota(
 
     let mut raw_items = Vec::with_capacity(node_ids.len());
     for &id in node_ids {
-        let node = store.node(id);
+        let node = store.get(id).ok_or(CleanerError::NodeNotFound(id))?;
         if !node.semantic.risk_level.is_green() {
             return Err(CleanerError::NonGreenInCart(id));
         }
@@ -417,5 +493,74 @@ mod tests {
         assert!(rep_batch.planned_batch_bytes > 0);
         assert!(rep_batch.planned_batch_bytes <= 10 * gib);
         assert!(!rep_batch.planned_batch_paths.is_empty());
+    }
+
+    #[test]
+    fn test_yellow_single_precheck_blocks_nuke_and_over_quota_and_invalid_node_id() {
+        let anchors = AnchorMap::for_test("C:");
+        let gib = 1024 * 1024 * 1024u64;
+        let mut store = TreeStore::new("C:\\");
+        let root = store.root_id();
+        let users = store.add_node(Some(root), "Users", NodeKind::Directory, 0, 10, false);
+        let u = store.add_node(Some(users), "TestUser", NodeKind::Directory, 0, 10, false);
+        let dl = store.add_node(Some(u), "Downloads", NodeKind::Directory, 0, 10, false);
+        let iso = store.add_node(Some(dl), "huge.iso", NodeKind::LargeFile, 8 * gib, 10, false);
+        store.finalize_rollup(8 * gib, true);
+        store.node_mut(iso).semantic = make_sem(RiskLevel::Yellow {
+            action: YellowAction::ConfirmRecycle,
+        });
+
+        let nuke_quota = RecycleQuotaInfo {
+            nuke_on_delete: true,
+            max_capacity_bytes: 20 * gib,
+            used_bytes: 0,
+            drive_free_bytes: 30 * gib,
+        };
+        assert!(precheck_single_yellow_with_quota(&store, iso, &anchors, &nuke_quota).is_err());
+
+        let small_quota = RecycleQuotaInfo {
+            nuke_on_delete: false,
+            max_capacity_bytes: 5 * gib,
+            used_bytes: 0,
+            drive_free_bytes: 30 * gib,
+        };
+        assert!(precheck_single_yellow_with_quota(&store, iso, &anchors, &small_quota).is_err());
+
+        let ok_quota = RecycleQuotaInfo {
+            nuke_on_delete: false,
+            max_capacity_bytes: 20 * gib,
+            used_bytes: 0,
+            drive_free_bytes: 30 * gib,
+        };
+        assert!(precheck_single_yellow_with_quota(&store, iso, &anchors, &ok_quota).is_ok());
+        assert!(precheck_single_yellow_with_quota(&store, 999_999, &anchors, &ok_quota).is_err());
+    }
+
+    #[test]
+    fn test_over_quota_batching_splits_small_files_directory_on_disk() {
+        let base = std::env::temp_dir().join(format!("clearmap_small_batch_{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&base);
+        std::fs::create_dir_all(&base).unwrap();
+        for i in 0..4 {
+            std::fs::write(base.join(format!("chunk_{i}.tmp")), vec![b'S'; 300 * 1024]).unwrap();
+        }
+
+        let anchors = AnchorMap::for_test("C:");
+        let mut store = TreeStore::new(&base.to_string_lossy());
+        let root = store.root_id();
+        let dir = store.add_node(Some(root), ".", NodeKind::Directory, 0, 10, false);
+        // 模拟全是 <1MB 小文件（children 为空）但总计 1.2 MB
+        store.record_small_file(dir, "tmp", 1200 * 1024, 10);
+        store.finalize_rollup(1200 * 1024, true);
+        store.node_mut(dir).semantic = make_sem(RiskLevel::Green);
+
+        // 安全配额设约 720 KB，4 个 300KB 文件应能拆入 2 个文件 = 600KB
+        let (planned_bytes, planned_paths) =
+            collect_batch_within_limit(&store, &[dir], 720 * 1024, &anchors);
+        assert!(planned_bytes > 0);
+        assert!(planned_bytes <= 720 * 1024);
+        assert_eq!(planned_paths.len(), 2);
+
+        let _ = std::fs::remove_dir_all(&base);
     }
 }

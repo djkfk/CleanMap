@@ -1,6 +1,7 @@
 import { computed, ref } from "vue";
 import { defineStore } from "pinia";
 import { tauriApi } from "../api/tauri";
+import { useCartStore } from "./cartStore";
 import type {
   DriveBrief,
   L2BatchUpdatedPayload,
@@ -100,6 +101,7 @@ export const useScanStore = defineStore("scan", () => {
     if (!canTriggerScan.value) return;
     const target = (targetPath ?? selectedTargetPath.value).trim();
     if (!target) return;
+    useCartStore().clearCart();
     selectedTargetPath.value = target;
     scanProgress.value = null;
     appState.value = "scanning";
@@ -161,6 +163,7 @@ export const useScanStore = defineStore("scan", () => {
   }
 
   async function handleScanCompleted(payload: ScanCompletedPayload) {
+    useCartStore().clearCart();
     lastScanSummary.value = payload;
     scanProgress.value = null;
     appState.value = "browsing";

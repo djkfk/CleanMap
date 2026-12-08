@@ -106,6 +106,10 @@ impl TreeStore {
         &self.nodes[id as usize]
     }
 
+    pub fn get(&self, id: NodeId) -> Option<&FileNode> {
+        self.nodes.get(id as usize)
+    }
+
     pub fn node_mut(&mut self, id: NodeId) -> &mut FileNode {
         &mut self.nodes[id as usize]
     }

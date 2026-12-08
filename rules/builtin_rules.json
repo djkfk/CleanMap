@@ -660,6 +660,106 @@
       "riskLevel": { "kind": "green" },
       "whatIsIt": "使用 pip 安装 Python 工具库时缓存在本地的安装包文件。",
       "impactOfDelete": "完全安全，不影响已安装的 Python 环境。"
+    },
+    {
+      "id": "nvidia_dxcache",
+      "anchor": "LOCAL_APPDATA",
+      "relPath": "NVIDIA\\DXCache",
+      "displayName": "NVIDIA 显卡 DirectX 着色器缓存",
+      "vendor": "NVIDIA",
+      "riskLevel": { "kind": "green" },
+      "whatIsIt": "玩游戏或运行图形软件时 NVIDIA 显卡自动编译缓存的画面着色器文件（常占数 GB）。",
+      "impactOfDelete": "完全安全！清理后不会损坏驱动，下次运行游戏时如有需要会自动重新生成所需缓存。"
+    },
+    {
+      "id": "nvidia_glcache",
+      "anchor": "LOCAL_APPDATA",
+      "relPath": "NVIDIA\\GLCache",
+      "displayName": "NVIDIA 显卡 OpenGL 着色器缓存",
+      "vendor": "NVIDIA",
+      "riskLevel": { "kind": "green" },
+      "whatIsIt": "专业图形软件与部分游戏使用的 OpenGL 显卡编译缓存。",
+      "impactOfDelete": "完全安全，放心清理。"
+    },
+    {
+      "id": "wsl_ubuntu_vhdx",
+      "anchor": "LOCAL_APPDATA",
+      "relPath": "wsl",
+      "displayName": "WSL Linux 子系统虚拟磁盘",
+      "vendor": "Microsoft WSL",
+      "riskLevel": { "kind": "red" },
+      "whatIsIt": "Windows 内置 Linux 子系统 (WSL2) 的完整虚拟硬盘镜像 (ext4.vhdx)。",
+      "impactOfDelete": "严禁直接删除！里面包含您在 Linux 子系统中的全部代码与环境，请使用 wsl --unregister 命令规范管理。"
+    },
+    {
+      "id": "package_cache",
+      "anchor": "PROGRAM_DATA",
+      "relPath": "Package Cache",
+      "displayName": "Windows 软件安装修复缓存包",
+      "vendor": "Microsoft Visual Studio / MSI",
+      "riskLevel": { "kind": "red" },
+      "whatIsIt": "Visual Studio、VC++ 运行库等大型软件留存的本地安装镜像，用于日后卸载或修复软件。",
+      "impactOfDelete": "系统保护项！直接删掉会导致部分已安装软件日后无法正常升级或卸载。"
+    },
+    {
+      "id": "wps_addons_all",
+      "anchor": "APPDATA",
+      "relPath": "kingsoft\\wps\\addons",
+      "displayName": "WPS Office 扩展插件与离线组件",
+      "vendor": "金山办公 WPS",
+      "riskLevel": { "kind": "yellow", "action": "confirmRecycle" },
+      "whatIsIt": "WPS 联网加载的稻壳模板、PDF 工具、云组件等扩展插件存储目录。",
+      "impactOfDelete": "不会删除您电脑里的 Word/Excel 文档，但清理后部分 WPS 扩展小工具下次打开需重新在线下载。"
+    },
+    {
+      "id": "duowan_yy",
+      "anchor": "APPDATA",
+      "relPath": "duowan\\yy",
+      "displayName": "YY 语音客户端缓存与频道数据",
+      "vendor": "YY 语音 (欢聚时代)",
+      "riskLevel": { "kind": "yellow", "action": "confirmRecycle" },
+      "whatIsIt": "YY 客户端运行产生的直播音视频缓存、礼物动效包与更新包。",
+      "impactOfDelete": "可打开文件夹确认后安全移入回收站，清理后需重新加载部分直播间资源。"
+    },
+    {
+      "id": "jetbrains_local",
+      "anchor": "LOCAL_APPDATA",
+      "relPath": "JetBrains",
+      "displayName": "JetBrains IDE 索引与构建缓存",
+      "vendor": "JetBrains (PyCharm/WebStorm/IDEA)",
+      "riskLevel": { "kind": "yellow", "action": "confirmRecycle" },
+      "whatIsIt": "存放 PyCharm、WebStorm 等开发工具的项目代码索引、语法树缓存与运行日志。",
+      "impactOfDelete": "不会删除您的源代码！清理可腾出数 GB 空间，下次打开旧项目时 IDE 会自动重建索引。"
+    },
+    {
+      "id": "qoder_local",
+      "anchor": "USER_PROFILE",
+      "relPath": ".qoder-cn",
+      "displayName": "Qoder 编程助手本地数据与模型缓存",
+      "vendor": "Qoder AI IDE",
+      "riskLevel": { "kind": "yellow", "action": "confirmRecycle" },
+      "whatIsIt": "Qoder 客户端存放于用户主目录下的本地索引缓存、扩展包与工作区状态。",
+      "impactOfDelete": "清理前请确认无未同步本地对话记录；不会影响您的项目源代码。"
+    },
+    {
+      "id": "bilibili_roaming",
+      "anchor": "APPDATA",
+      "relPath": "bilibili",
+      "displayName": "哔哩哔哩客户端视频缓存与离线数据",
+      "vendor": "哔哩哔哩",
+      "riskLevel": { "kind": "yellow", "action": "confirmRecycle" },
+      "whatIsIt": "B 站电脑客户端在 Roaming 目录存储的离线番剧缓存、弹幕与登录配置。",
+      "impactOfDelete": "若无保存离线下载视频，可先打开文件夹确认后安全移入回收站。"
+    },
+    {
+      "id": "trae_cn_roaming",
+      "anchor": "APPDATA",
+      "relPath": "Trae CN",
+      "displayName": "Trae CN 编程助手本地数据与缓存",
+      "vendor": "Trae (字节跳动)",
+      "riskLevel": { "kind": "yellow", "action": "confirmRecycle" },
+      "whatIsIt": "Trae CN 客户端存放的扩展插件缓存、历史会话与编辑器工作区缓存。",
+      "impactOfDelete": "清理不会影响您的源代码项目，但可能重置部分插件配置或本地历史对话。"
     }
   ]
 }

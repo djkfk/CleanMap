@@ -6,6 +6,7 @@ coverage/
 
 # Rust / Tauri
 src-tauri/target/
+release/
 *.exe
 *.msi
 *.pdb

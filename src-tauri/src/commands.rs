@@ -16,14 +16,16 @@ use crate::classifier::l2_probe::{
     load_uninstall_index, probe_single_node_l2, spawn_l2_background_enrichment,
     UninstallRegistryIndex,
 };
-use crate::cleaner::precheck::{dedupe_parent_child_paths, precheck_cleanup as run_precheck};
+use crate::cleaner::precheck::{
+    dedupe_parent_child_paths, precheck_cleanup as run_precheck, precheck_single_yellow,
+};
 use crate::cleaner::recycle::{
     build_explorer_select_arg, measure_live_path_bytes, recycle_paths_two_phase,
 };
 use crate::models::{
     AppContext, AuditRecord, CleanCandidateItem, CleanupBattleReport, CleanupProgressPayload,
-    ExtStat, NodeKind, NodeWikiDetail, PrecheckReport, PrecheckStatus, RiskLevel,
-    ScanCompletedPayload, SemanticSource, ViewportPayload, YellowAction,
+    ExtStat, NodeKind, NodeWikiDetail, PrecheckReport, PrecheckStatus, ScanCompletedPayload,
+    SemanticSource, ViewportPayload,
 };
 use crate::privilege;
 use crate::scanner::win32::Win32ParallelScanner;
@@ -298,17 +300,7 @@ pub fn recycle_single_yellow_node(
     let target_path = {
         let guard = state.tree.read();
         let store = guard.as_ref().ok_or_else(|| "尚未完成磁盘扫描".to_string())?;
-        let node = store.node(node_id);
-        if node.kind == NodeKind::VirtualUnaccounted {
-            return Err("虚拟汇总节点不可操作".to_string());
-        }
-        match node.semantic.risk_level {
-            RiskLevel::Yellow {
-                action: YellowAction::ConfirmRecycle,
-            } => {}
-            _ => return Err("仅限已通过二次确认的高谨慎单项可执行此操作".to_string()),
-        }
-        store.full_path(node_id)
+        precheck_single_yellow(store, node_id, &state.anchors).map_err(|e| e.to_string())?
     };
 
     let app_for_progress = app.clone();
@@ -361,7 +353,10 @@ pub fn open_in_explorer(node_id: NodeId, state: State<'_, Arc<AppState>>) -> Res
     let full_path = {
         let guard = state.tree.read();
         let store = guard.as_ref().ok_or_else(|| "尚未完成磁盘扫描".to_string())?;
-        if store.node(node_id).kind == NodeKind::VirtualUnaccounted {
+        let node = store
+            .get(node_id)
+            .ok_or_else(|| "目标节点不存在或已失效".to_string())?;
+        if node.kind == NodeKind::VirtualUnaccounted {
             return Err("虚拟汇总节点无对应物理文件夹".to_string());
         }
         store.full_path(node_id)

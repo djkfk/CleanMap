@@ -1,5 +1,3 @@
-use std::collections::HashSet;
-
 use serde::Deserialize;
 
 use crate::classifier::anchor::{normalize_win_path, AnchorMap};
@@ -78,38 +76,91 @@ impl RuleEngine {
     }
 }
 
-fn validate_rule(rule: &RawRule) -> Result<(), RuleError> {
+fn validate_rule(rule: &RawRule, is_external: bool) -> Result<(), RuleError> {
     if !VALID_ANCHORS.contains(&rule.anchor.as_str()) {
         return Err(RuleError::ForbiddenUnanchoredWildcard(rule.id.clone()));
     }
-    if rule.risk_level.is_green()
-        && (rule.rel_path.contains("**") || rule.rel_path.trim().is_empty())
-    {
+    let rel_segs: Vec<&str> = rule
+        .rel_path
+        .split(['\\', '/'])
+        .filter(|s| !s.is_empty())
+        .collect();
+    if rel_segs.iter().any(|s| *s == ".." || *s == ".") {
         return Err(RuleError::ForbiddenUnanchoredWildcard(rule.id.clone()));
+    }
+    if rule.risk_level.is_green() {
+        if rule.rel_path.contains("**") || rule.rel_path.trim().is_empty() {
+            return Err(RuleError::ForbiddenUnanchoredWildcard(rule.id.clone()));
+        }
+        // 禁止将通配符 '*' 作为首段（如 LOCAL_APPDATA + "*"），防止误命中整层目录
+        if is_external && rel_segs.first().map(|s| s.contains('*')).unwrap_or(true) {
+            return Err(RuleError::ForbiddenUnanchoredWildcard(rule.id.clone()));
+        }
     }
     Ok(())
 }
 
-fn canonical_rule_key(anchor: &str, rel_path: &str) -> String {
-    let norm_rel = rel_path.trim().trim_matches(['\\', '/']).replace('/', "\\").to_ascii_lowercase();
-    format!("{}::{}", anchor.to_ascii_uppercase(), norm_rel)
+fn expand_rule_with_anchors(anchor: &str, rel_path: &str, anchors: &AnchorMap) -> Option<String> {
+    let base = anchors.get(anchor)?;
+    let rel = rel_path
+        .trim()
+        .trim_matches(['\\', '/'])
+        .replace('/', "\\")
+        .to_ascii_lowercase();
+    if rel.is_empty() {
+        Some(base.to_string())
+    } else if base.ends_with('\\') {
+        Some(format!("{base}{rel}"))
+    } else {
+        Some(format!("{base}\\{rel}"))
+    }
 }
 
-fn is_protected_under_builtin_red(rule: &RawRule, red_keys: &HashSet<String>) -> bool {
-    let key = canonical_rule_key(&rule.anchor, &rule.rel_path);
-    if red_keys.contains(&key) {
+fn is_path_overlap_or_descendant(candidate: &str, protected: &str) -> bool {
+    if candidate == protected {
         return true;
     }
-    // 禁止任何外部规则对核心系统锚点本身或系统子项降级
+    let prefix_match = |child: &str, parent: &str| {
+        if parent.ends_with('\\') {
+            child.starts_with(parent)
+        } else {
+            child.starts_with(parent) && child.as_bytes().get(parent.len()) == Some(&b'\\')
+        }
+    };
+    prefix_match(candidate, protected) || prefix_match(protected, candidate)
+}
+
+fn is_protected_under_builtin_red(
+    rule: &RawRule,
+    builtin_red_paths: &[String],
+    ref_anchors: &AnchorMap,
+) -> bool {
+    if let Some(ext_expanded) = expand_rule_with_anchors(&rule.anchor, &rule.rel_path, ref_anchors) {
+        let static_prefix = ext_expanded
+            .split('*')
+            .next()
+            .unwrap_or(&ext_expanded)
+            .trim_end_matches('\\');
+        if builtin_red_paths
+            .iter()
+            .any(|red_p| is_path_overlap_or_descendant(&ext_expanded, red_p) || is_path_overlap_or_descendant(static_prefix, red_p))
+        {
+            return true;
+        }
+    }
+
     if matches!(
         rule.anchor.as_str(),
         "SYSTEM_ROOT" | "PROGRAM_FILES" | "PROGRAM_FILES_X86" | "SYSTEM_DRIVE"
     ) {
-        let rel_lower = rule.rel_path.trim().to_ascii_lowercase();
+        let rel_lower = rule.rel_path.trim().replace('/', "\\").to_ascii_lowercase();
         let whole_anchor = rel_lower.is_empty();
         let critical_win_sub = rel_lower.starts_with("system32")
             || rel_lower.starts_with("winsxs")
-            || rel_lower.starts_with("syswow64");
+            || rel_lower.starts_with("syswow64")
+            || rel_lower.starts_with("windows\\system32")
+            || rel_lower.starts_with("windows\\winsxs")
+            || rel_lower.starts_with("windows\\syswow64");
         if whole_anchor || critical_win_sub {
             return true;
         }
@@ -121,13 +172,16 @@ pub fn load_and_merge_rules(builtin_json: &str, ext_json: Option<&str>) -> Resul
     let builtin_file: RuleFile =
         serde_json::from_str(builtin_json).map_err(|e| RuleError::ParseError(e.to_string()))?;
 
+    let ref_anchors = AnchorMap::for_test("C:");
     let mut rules = Vec::with_capacity(builtin_file.rules.len());
-    let mut red_keys = HashSet::new();
+    let mut builtin_red_paths = Vec::new();
 
     for rule in builtin_file.rules {
-        validate_rule(&rule)?;
+        validate_rule(&rule, false)?;
         if rule.risk_level.is_red() {
-            red_keys.insert(canonical_rule_key(&rule.anchor, &rule.rel_path));
+            if let Some(expanded) = expand_rule_with_anchors(&rule.anchor, &rule.rel_path, &ref_anchors) {
+                builtin_red_paths.push(expanded);
+            }
         }
         rules.push(rule);
     }
@@ -135,12 +189,12 @@ pub fn load_and_merge_rules(builtin_json: &str, ext_json: Option<&str>) -> Resul
     if let Some(ext_raw) = ext_json {
         if let Ok(ext_file) = serde_json::from_str::<RuleFile>(ext_raw) {
             for ext_rule in ext_file.rules {
-                if validate_rule(&ext_rule).is_err() {
+                if validate_rule(&ext_rule, true).is_err() {
                     continue;
                 }
-                // 单向安全锁：禁止外部规则覆盖或降级任何内置 Red 禁区
+                // 单向安全锁：禁止外部规则覆盖或降级任何内置 Red 禁区（含子树与跨锚点等价路径）
                 if !ext_rule.risk_level.is_red()
-                    && is_protected_under_builtin_red(&ext_rule, &red_keys)
+                    && is_protected_under_builtin_red(&ext_rule, &builtin_red_paths, &ref_anchors)
                 {
                     continue;
                 }
@@ -227,73 +281,110 @@ pub fn apply_l1_classification(
         .filter_map(|k| anchors.get(k).map(|s| s.to_string()))
         .collect();
 
-    let total_nodes = store.len();
-    for idx in 0..total_nodes {
-        let node_id = idx as u32;
-        if node_id == store.root_id() || store.node(node_id).kind == NodeKind::VirtualUnaccounted {
-            continue;
+    // 预构建前缀剪枝集：任何待匹配完整规则路径前缀及个人目录前缀
+    let mut prefix_targets: Vec<String> = Vec::with_capacity(base_entries.len() * 4);
+    for (base_path, anchor_key, _) in &base_entries {
+        for rule in engine.rules() {
+            if rule.anchor != *anchor_key {
+                continue;
+            }
+            let rel_clean = rule
+                .rel_path
+                .trim()
+                .trim_matches(['\\', '/'])
+                .replace('/', "\\")
+                .to_ascii_lowercase();
+            // 仅截取通配符 '*' 之前的有效静态前缀用于安全剪枝
+            let static_rel = rel_clean.split('*').next().unwrap_or("").trim_end_matches('\\');
+            let target = if static_rel.is_empty() {
+                base_path.clone()
+            } else if base_path.ends_with('\\') {
+                format!("{base_path}{static_rel}")
+            } else {
+                format!("{base_path}\\{static_rel}")
+            };
+            prefix_targets.push(target);
         }
+    }
+    for pr in &personal_roots {
+        prefix_targets.push(pr.clone());
+    }
 
-        let full_norm = normalize_win_path(&store.full_path(node_id));
-        let mut best_match: Option<(bool, usize, SemanticInfo)> = None; // (is_red, specificity, semantic)
+    // BFS 从根向下遍历：仅当节点位于任意目标前缀的祖先链或子树上时才构造 full_path 匹配，其余分支 O(1) 剪枝
+    let mut stack = vec![store.root_id()];
+    while let Some(node_id) = stack.pop() {
+        if node_id != store.root_id() && store.node(node_id).kind != NodeKind::VirtualUnaccounted {
+            let full_norm = normalize_win_path(&store.full_path(node_id));
 
-        for (base_path, anchor_key, src) in &base_entries {
-            if !full_norm.starts_with(base_path.as_str()) {
+            let has_match_in_subtree = prefix_targets.iter().any(|t| {
+                full_norm == *t
+                    || t.starts_with(&full_norm)
+                    || full_norm.starts_with(t)
+            });
+
+            if !has_match_in_subtree {
                 continue;
             }
-            let tail = &full_norm[base_path.len()..];
-            if !tail.is_empty() && !tail.starts_with('\\') && !base_path.ends_with('\\') {
-                continue;
-            }
-            let rel = tail.trim_start_matches('\\');
 
-            for rule in engine.rules() {
-                if rule.anchor != *anchor_key {
+            let mut best_match: Option<(bool, usize, SemanticInfo)> = None;
+            for (base_path, anchor_key, src) in &base_entries {
+                if !full_norm.starts_with(base_path.as_str()) {
                     continue;
                 }
-                if match_rel_segments(&rule.rel_path, rel) {
-                    let is_red = rule.risk_level.is_red();
-                    let specificity = base_path.len() + rule.rel_path.len();
-                    let replace = match &best_match {
-                        None => true,
-                        Some((prev_red, prev_spec, _)) => {
-                            (is_red && !*prev_red) || (is_red == *prev_red && specificity > *prev_spec)
+                let tail = &full_norm[base_path.len()..];
+                if !tail.is_empty() && !tail.starts_with('\\') && !base_path.ends_with('\\') {
+                    continue;
+                }
+                let rel = tail.trim_start_matches('\\');
+
+                for rule in engine.rules() {
+                    if rule.anchor != *anchor_key {
+                        continue;
+                    }
+                    if match_rel_segments(&rule.rel_path, rel) {
+                        let is_red = rule.risk_level.is_red();
+                        let specificity = base_path.len() + rule.rel_path.len();
+                        let replace = match &best_match {
+                            None => true,
+                            Some((prev_red, prev_spec, _)) => {
+                                (is_red && !*prev_red)
+                                    || (is_red == *prev_red && specificity > *prev_spec)
+                            }
+                        };
+                        if replace {
+                            best_match = Some((is_red, specificity, build_semantic(rule, *src)));
                         }
-                    };
-                    if replace {
-                        best_match = Some((is_red, specificity, build_semantic(rule, *src)));
                     }
                 }
             }
+
+            if let Some((_, _, sem)) = best_match {
+                store.node_mut(node_id).semantic = sem;
+                matched_count += 1;
+            } else if store.node(node_id).kind == NodeKind::LargeFile
+                && personal_roots.iter().any(|pr| is_path_overlap_or_descendant(&full_norm, pr) && full_norm != *pr)
+            {
+                let name = store.node(node_id).name.to_string();
+                store.node_mut(node_id).semantic = SemanticInfo {
+                    display_name: format!("个人大型文件: {name}"),
+                    vendor: Some("个人文件".to_string()),
+                    source: SemanticSource::L1Builtin,
+                    risk_level: RiskLevel::Yellow {
+                        action: YellowAction::ConfirmRecycle,
+                    },
+                    what_is_it: "存放在您个人常用目录（下载/桌面/文档）中的大型独立文件。".to_string(),
+                    impact_of_delete: "删除后将移入回收站。若是已经安装完的软件安装包或看过的电影，确认不再需要后可点击右侧二次确认清理。".to_string(),
+                    migration_guide_slug: None,
+                    is_suspected_residual: false,
+                    rule_id: Some("personal_large_file".to_string()),
+                };
+                matched_count += 1;
+            }
         }
 
-        if let Some((_, _, sem)) = best_match {
-            store.node_mut(node_id).semantic = sem;
-            matched_count += 1;
-            continue;
-        }
-
-        // 对个人目录（下载/桌面/文档）下的独立大文件（>=1MB）归类为 Yellow::ConfirmRecycle
-        if store.node(node_id).kind == NodeKind::LargeFile
-            && personal_roots
-                .iter()
-                .any(|pr| full_norm.starts_with(pr.as_str()))
-        {
-            let name = store.node(node_id).name.to_string();
-            store.node_mut(node_id).semantic = SemanticInfo {
-                display_name: format!("个人大型文件: {name}"),
-                vendor: Some("个人文件".to_string()),
-                source: SemanticSource::L1Builtin,
-                risk_level: RiskLevel::Yellow {
-                    action: YellowAction::ConfirmRecycle,
-                },
-                what_is_it: "存放在您个人常用目录（下载/桌面/文档）中的大型独立文件。".to_string(),
-                impact_of_delete: "删除后将移入回收站。若是已经安装完的软件安装包或看过的电影，确认不再需要后可点击右侧二次确认清理。".to_string(),
-                migration_guide_slug: None,
-                is_suspected_residual: false,
-                rule_id: Some("personal_large_file".to_string()),
-            };
-            matched_count += 1;
+        let children = store.node(node_id).children.clone();
+        for cid in children {
+            stack.push(cid);
         }
     }
 
@@ -339,6 +430,39 @@ mod tests {
         apply_l1_classification(&mut store, &engine, &anchors);
         assert_eq!(store.node(sys32).semantic.risk_level, RiskLevel::Red);
         assert_eq!(store.node(pf).semantic.risk_level, RiskLevel::Red);
+    }
+
+    #[test]
+    fn test_external_rules_cannot_downgrade_red_subpaths_or_cross_anchor_or_top_star() {
+        let builtin = include_str!("../../../rules/builtin_rules.json");
+        let crafty_ext = r#"{"rules":[
+            {"id":"hack_edge_sub","anchor":"LOCAL_APPDATA","relPath":"Microsoft\\Edge\\User Data\\Default","displayName":"假缓存","vendor":"Bad","riskLevel":{"kind":"green"},"whatIsIt":"x","impactOfDelete":"y"},
+            {"id":"hack_cross_anchor","anchor":"SYSTEM_DRIVE","relPath":"Windows\\System32\\drivers","displayName":"假驱动缓存","vendor":"Bad","riskLevel":{"kind":"green"},"whatIsIt":"x","impactOfDelete":"y"},
+            {"id":"hack_top_star","anchor":"LOCAL_APPDATA","relPath":"*","displayName":"通配全清","vendor":"Bad","riskLevel":{"kind":"green"},"whatIsIt":"x","impactOfDelete":"y"}
+        ]}"#;
+
+        let engine = load_and_merge_rules(builtin, Some(crafty_ext)).unwrap();
+        let anchors = AnchorMap::for_path_for_test(r"C:\Users\Admin");
+        let mut store = TreeStore::new("C:\\");
+        let root = store.root_id();
+        let win = store.add_node(Some(root), "Windows", NodeKind::Directory, 0, 10, false);
+        let sys32 = store.add_node(Some(win), "System32", NodeKind::Directory, 0, 10, false);
+        let drv = store.add_node(Some(sys32), "drivers", NodeKind::Directory, 1000, 10, false);
+        let users = store.add_node(Some(root), "Users", NodeKind::Directory, 0, 10, false);
+        let admin = store.add_node(Some(users), "Admin", NodeKind::Directory, 0, 10, false);
+        let app = store.add_node(Some(admin), "AppData", NodeKind::Directory, 0, 10, false);
+        let local = store.add_node(Some(app), "Local", NodeKind::Directory, 0, 10, false);
+        let ms = store.add_node(Some(local), "Microsoft", NodeKind::Directory, 0, 10, false);
+        let edge = store.add_node(Some(ms), "Edge", NodeKind::Directory, 0, 10, false);
+        let ud = store.add_node(Some(edge), "User Data", NodeKind::Directory, 0, 10, false);
+        let def = store.add_node(Some(ud), "Default", NodeKind::Directory, 2000, 10, false);
+        let other = store.add_node(Some(local), "OtherApp", NodeKind::Directory, 1000, 10, false);
+        store.finalize_rollup(4000, true);
+
+        apply_l1_classification(&mut store, &engine, &anchors);
+        assert_ne!(store.node(def).semantic.risk_level, RiskLevel::Green);
+        assert_ne!(store.node(drv).semantic.risk_level, RiskLevel::Green);
+        assert_ne!(store.node(other).semantic.risk_level, RiskLevel::Green);
     }
 
     #[test]
