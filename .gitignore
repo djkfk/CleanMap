@@ -1,0 +1,16 @@
+# Node / Frontend
+node_modules/
+dist/
+.vite/
+coverage/
+
+# Rust / Tauri
+src-tauri/target/
+*.exe
+*.msi
+*.pdb
+
+# OS / Editor / Scratch
+.DS_Store
+Thumbs.db
+.superpowers/
