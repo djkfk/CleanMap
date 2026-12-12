@@ -14,8 +14,15 @@ export type SemanticSource =
   | "l1Fingerprint"
   | "l2Registry"
   | "l2PeSignature"
+  | "l3Ai"
   | "unclassified"
   | "systemVirtual";
+
+export type AiAdviceLevel =
+  | "safeCache"
+  | "cautionData"
+  | "coreSystem"
+  | "unknown";
 
 export interface SemanticInfo {
   displayName: string;
@@ -27,6 +34,43 @@ export interface SemanticInfo {
   migrationGuideSlug: string | null;
   isSuspectedResidual: boolean;
   ruleId: string | null;
+  aiAdviceLevel?: AiAdviceLevel | null;
+}
+
+export interface SanitizedDirFeatures {
+  maskedRelPath: string;
+  totalSizeBytes: number;
+  fileCount: number;
+  childDirNames: string[];
+  topExtensions: Array<[string, number]>;
+  peCompany: string | null;
+  peProduct: string | null;
+  daysSinceModified: number;
+}
+
+export interface AiConfigView {
+  enabled: boolean;
+  isConfigured: boolean;
+  providerPreset: string;
+  baseUrl: string;
+  model: string;
+  hasApiKey: boolean;
+  maskedApiKey: string;
+  timeoutSecs: number;
+}
+
+export interface SaveAiConfigInput {
+  enabled: boolean;
+  providerPreset: string;
+  baseUrl: string;
+  model: string;
+  apiKey: string | null;
+  timeoutSecs: number | null;
+}
+
+export interface AiConnectionTestResult {
+  latencyMs: number;
+  modelEcho: string;
 }
 
 export interface DriveBrief {

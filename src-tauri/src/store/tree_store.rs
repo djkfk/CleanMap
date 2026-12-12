@@ -270,6 +270,7 @@ impl TreeStore {
                 migration_guide_slug: None,
                 is_suspected_residual: false,
                 rule_id: Some("virtual_unaccounted".to_string()),
+                ai_advice_level: None,
             };
             self.nodes[self.root_id as usize].total_disk_size =
                 scanned_root_bytes.saturating_add(unaccounted);
@@ -414,6 +415,7 @@ impl TreeStore {
                     migration_guide_slug: None,
                     is_suspected_residual: false,
                     rule_id: Some("win_recycle_bin".to_string()),
+                    ai_advice_level: None,
                 };
                 created
             };

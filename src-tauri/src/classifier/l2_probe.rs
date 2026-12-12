@@ -381,6 +381,7 @@ pub fn probe_single_node_l2_with_pe_hint(
             migration_guide_slug: None,
             is_suspected_residual: false,
             rule_id: None,
+            ai_advice_level: None,
         };
         return true;
     }
@@ -419,6 +420,7 @@ pub fn probe_single_node_l2_with_pe_hint(
             migration_guide_slug: None,
             is_suspected_residual: suspected_residual,
             rule_id: None,
+            ai_advice_level: None,
         };
         return true;
     }
@@ -447,6 +449,7 @@ pub fn probe_single_node_l2_with_pe_hint(
                 migration_guide_slug: None,
                 is_suspected_residual: true,
                 rule_id: None,
+                ai_advice_level: None,
             };
             return true;
         }

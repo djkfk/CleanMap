@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { onMounted } from "vue";
+import AiSettingsModal from "./components/AiSettingsModal.vue";
 import CleanupCart from "./components/CleanupCart.vue";
 import CleanupModals from "./components/CleanupModals.vue";
 import TopHeader from "./components/TopHeader.vue";
@@ -30,6 +31,7 @@ onMounted(() => {
 
     <CleanupCart />
     <CleanupModals />
+    <AiSettingsModal />
 
     <!-- 轻量 Toast -->
     <Transition name="fade">

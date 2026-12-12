@@ -248,6 +248,7 @@ fn build_semantic(rule: &RawRule, source: SemanticSource) -> SemanticInfo {
         migration_guide_slug: rule.migration_guide_slug.clone(),
         is_suspected_residual: false,
         rule_id: Some(rule.id.clone()),
+        ai_advice_level: None,
     }
 }
 
@@ -377,6 +378,7 @@ pub fn apply_l1_classification(
                     migration_guide_slug: None,
                     is_suspected_residual: false,
                     rule_id: Some("personal_large_file".to_string()),
+                    ai_advice_level: None,
                 };
                 matched_count += 1;
             }

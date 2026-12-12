@@ -1,6 +1,8 @@
 import { invoke } from "@tauri-apps/api/core";
 import { listen, type UnlistenFn } from "@tauri-apps/api/event";
 import type {
+  AiConfigView,
+  AiConnectionTestResult,
   AppContext,
   AuditRecord,
   CleanCandidateItem,
@@ -9,6 +11,8 @@ import type {
   L2BatchUpdatedPayload,
   NodeWikiDetail,
   PrecheckReport,
+  SanitizedDirFeatures,
+  SaveAiConfigInput,
   ScanCompletedPayload,
   ScanProgressPayload,
   SystemToolKind,
@@ -29,6 +33,11 @@ export const IPC_COMMANDS = {
   executeRecycleCleanup: "execute_recycle_cleanup",
   recycleSingleYellowNode: "recycle_single_yellow_node",
   getCleanupHistory: "get_cleanup_history",
+  getAiConfig: "get_ai_config",
+  saveAiConfig: "save_ai_config",
+  testAiConnection: "test_ai_connection",
+  getNodeSanitizedFeatures: "get_node_sanitized_features",
+  analyzeNodeWithAi: "analyze_node_with_ai",
 } as const;
 
 export const IPC_EVENTS = {
@@ -64,6 +73,15 @@ export const tauriApi = {
     invoke<CleanupBattleReport>(IPC_COMMANDS.recycleSingleYellowNode, { nodeId }),
   getCleanupHistory: (limit: number) =>
     invoke<AuditRecord[]>(IPC_COMMANDS.getCleanupHistory, { limit }),
+  getAiConfig: () => invoke<AiConfigView>(IPC_COMMANDS.getAiConfig),
+  saveAiConfig: (input: SaveAiConfigInput) =>
+    invoke<AiConfigView>(IPC_COMMANDS.saveAiConfig, { input }),
+  testAiConnection: (input: SaveAiConfigInput) =>
+    invoke<AiConnectionTestResult>(IPC_COMMANDS.testAiConnection, { input }),
+  getNodeSanitizedFeatures: (nodeId: number) =>
+    invoke<SanitizedDirFeatures>(IPC_COMMANDS.getNodeSanitizedFeatures, { nodeId }),
+  analyzeNodeWithAi: (nodeId: number, forceRefresh = false) =>
+    invoke<NodeWikiDetail>(IPC_COMMANDS.analyzeNodeWithAi, { nodeId, forceRefresh }),
 
   onScanProgress: (cb: (payload: ScanProgressPayload) => void): Promise<UnlistenFn> =>
     listen<ScanProgressPayload>(IPC_EVENTS.scanProgress, (e) => cb(e.payload)),

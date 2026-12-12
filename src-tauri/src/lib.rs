@@ -28,6 +28,11 @@ pub fn run() {
             commands::open_in_explorer,
             commands::open_system_tool,
             commands::get_cleanup_history,
+            commands::get_ai_config,
+            commands::save_ai_config,
+            commands::test_ai_connection,
+            commands::get_node_sanitized_features,
+            commands::analyze_node_with_ai,
         ])
         .run(tauri::generate_context!())
         .expect("error while running ClearMap");

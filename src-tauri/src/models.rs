@@ -43,8 +43,18 @@ pub enum SemanticSource {
     L1Fingerprint,
     L2Registry,
     L2PeSignature,
+    L3Ai,
     Unclassified,
     SystemVirtual,
+}
+
+#[derive(Serialize, Deserialize, Clone, Copy, Debug, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub enum AiAdviceLevel {
+    SafeCache,
+    CautionData,
+    CoreSystem,
+    Unknown,
 }
 
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Eq)]
@@ -59,6 +69,8 @@ pub struct SemanticInfo {
     pub migration_guide_slug: Option<String>,
     pub is_suspected_residual: bool,
     pub rule_id: Option<String>,
+    #[serde(default)]
+    pub ai_advice_level: Option<AiAdviceLevel>,
 }
 
 impl Default for SemanticInfo {
@@ -73,8 +85,42 @@ impl Default for SemanticInfo {
             migration_guide_slug: None,
             is_suspected_residual: false,
             rule_id: None,
+            ai_advice_level: None,
         }
     }
+}
+
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct AiConfigView {
+    pub enabled: bool,
+    pub is_configured: bool,
+    pub provider_preset: String,
+    pub base_url: String,
+    pub model: String,
+    pub has_api_key: bool,
+    pub masked_api_key: String,
+    pub timeout_secs: u32,
+}
+
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct SaveAiConfigInput {
+    pub enabled: bool,
+    pub provider_preset: String,
+    pub base_url: String,
+    pub model: String,
+    #[serde(default)]
+    pub api_key: Option<String>,
+    #[serde(default)]
+    pub timeout_secs: Option<u32>,
+}
+
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct AiConnectionTestResult {
+    pub latency_ms: u64,
+    pub model_echo: String,
 }
 
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Eq)]

@@ -410,6 +410,7 @@ mod tests {
             migration_guide_slug: None,
             is_suspected_residual: false,
             rule_id: None,
+            ai_advice_level: None,
         }
     }
 

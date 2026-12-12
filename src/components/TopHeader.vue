@@ -183,6 +183,24 @@ async function openRecycleBin() {
         >
           📜 历史记录
         </button>
+
+        <button
+          data-testid="btn-open-ai-settings"
+          type="button"
+          @click="scanStore.openAiSettings()"
+          class="inline-flex items-center gap-1.5 rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-sm font-medium text-slate-700 hover:bg-slate-50 transition cursor-pointer"
+          title="配置 AI 大模型分析未知文件夹"
+        >
+          <span
+            :class="[
+              'inline-block h-2 w-2 rounded-full',
+              scanStore.aiConfig.enabled && scanStore.aiConfig.isConfigured
+                ? 'bg-emerald-500'
+                : 'bg-slate-300',
+            ]"
+          />
+          🤖 AI 设置
+        </button>
       </div>
     </div>
 

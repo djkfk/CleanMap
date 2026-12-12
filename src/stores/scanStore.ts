@@ -3,15 +3,31 @@ import { defineStore } from "pinia";
 import { tauriApi } from "../api/tauri";
 import { useCartStore } from "./cartStore";
 import type {
+  AiConfigView,
+  AiConnectionTestResult,
   DriveBrief,
   L2BatchUpdatedPayload,
   NodeWikiDetail,
+  SaveAiConfigInput,
   ScanCompletedPayload,
   ScanProgressPayload,
   ViewportPayload,
 } from "../types/ipc";
 
 export type AppState = "idle" | "scanning" | "browsing" | "cleaning";
+
+function defaultAiConfigView(): AiConfigView {
+  return {
+    enabled: true,
+    isConfigured: false,
+    providerPreset: "deepseek",
+    baseUrl: "https://api.deepseek.com/v1",
+    model: "deepseek-chat",
+    hasApiKey: false,
+    maskedApiKey: "",
+    timeoutSecs: 25,
+  };
+}
 
 export const useScanStore = defineStore("scan", () => {
   const appState = ref<AppState>("idle");
@@ -28,6 +44,9 @@ export const useScanStore = defineStore("scan", () => {
   const allGreenCount = ref(0);
   const toastMessage = ref<string | null>(null);
   const detailLoading = ref(false);
+  const aiConfig = ref<AiConfigView>(defaultAiConfigView());
+  const aiSettingsOpen = ref(false);
+  const aiAnalyzingNodeId = ref<number | null>(null);
 
   const canTriggerScan = computed(
     () => appState.value !== "scanning" && appState.value !== "cleaning"
@@ -83,6 +102,69 @@ export const useScanStore = defineStore("scan", () => {
       unlistenHandles.push(u1, u2, u3);
     } catch {
       // ignore in non-tauri test env
+    }
+
+    await loadAiConfig();
+  }
+
+  async function loadAiConfig() {
+    try {
+      aiConfig.value = await tauriApi.getAiConfig();
+    } catch {
+      // ignore in non-tauri test env
+    }
+  }
+
+  function openAiSettings() {
+    aiSettingsOpen.value = true;
+  }
+
+  async function saveAiConfig(input: SaveAiConfigInput): Promise<AiConfigView> {
+    const saved = await tauriApi.saveAiConfig(input);
+    aiConfig.value = saved;
+    showToast("AI 大模型配置已加密保存");
+    return saved;
+  }
+
+  async function testAiConnection(
+    input: SaveAiConfigInput
+  ): Promise<AiConnectionTestResult> {
+    return tauriApi.testAiConnection(input);
+  }
+
+  async function analyzeNodeWithAi(nodeId: number, forceRefresh = false) {
+    if (!aiConfig.value.enabled) {
+      showToast("AI 目录顾问已关闭，请在顶部【AI 设置】中开启");
+      return;
+    }
+    if (!aiConfig.value.isConfigured) {
+      aiSettingsOpen.value = true;
+      showToast("请先在 AI 设置中配置大模型接口与模型");
+      return;
+    }
+    if (aiAnalyzingNodeId.value !== null) {
+      return;
+    }
+    aiAnalyzingNodeId.value = nodeId;
+    try {
+      const updated = await tauriApi.analyzeNodeWithAi(nodeId, forceRefresh);
+      if (selectedNodeId.value === nodeId) {
+        selectedNodeDetail.value = updated;
+      }
+      if (viewport.value) {
+        try {
+          viewport.value = await tauriApi.getTreemapViewport(
+            viewport.value.focusNodeId
+          );
+        } catch {
+          // ignore viewport refresh failure
+        }
+      }
+      showToast("✨ AI 目录用途分析完成");
+    } catch (err) {
+      showToast(`AI 分析失败：${String(err)}`, 5000);
+    } finally {
+      aiAnalyzingNodeId.value = null;
     }
   }
 
@@ -274,6 +356,9 @@ export const useScanStore = defineStore("scan", () => {
     allGreenCount,
     toastMessage,
     detailLoading,
+    aiConfig,
+    aiSettingsOpen,
+    aiAnalyzingNodeId,
     canTriggerScan,
     canTriggerCleanup,
     canCancelScan,
@@ -281,6 +366,11 @@ export const useScanStore = defineStore("scan", () => {
     activeDrive,
     showToast,
     initContext,
+    loadAiConfig,
+    openAiSettings,
+    saveAiConfig,
+    testAiConnection,
+    analyzeNodeWithAi,
     requestElevation,
     startScan,
     cancelScan,

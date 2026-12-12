@@ -1,17 +1,31 @@
 <script setup lang="ts">
-import { computed, ref } from "vue";
+import { computed, ref, watch } from "vue";
 import { tauriApi } from "../api/tauri";
 import { formatBytes } from "../core/treemap/layout";
 import { useCartStore } from "../stores/cartStore";
 import { useScanStore } from "../stores/scanStore";
+import type { SanitizedDirFeatures } from "../types/ipc";
 import MigrationGuideModal from "./MigrationGuideModal.vue";
 
 const scanStore = useScanStore();
 const cartStore = useCartStore();
-const aiPreviewOpen = ref(false);
+const featuresOpen = ref(false);
+const featuresLoading = ref(false);
+const featuresError = ref<string | null>(null);
+const sanitizedFeatures = ref<SanitizedDirFeatures | null>(null);
 
 const detail = computed(() => scanStore.selectedNodeDetail);
 const risk = computed(() => detail.value?.semantic.riskLevel);
+
+watch(
+  () => detail.value?.nodeId,
+  () => {
+    featuresOpen.value = false;
+    featuresLoading.value = false;
+    featuresError.value = null;
+    sanitizedFeatures.value = null;
+  }
+);
 
 const badgeInfo = computed(() => {
   const r = risk.value;
@@ -55,12 +69,67 @@ const sourceLabel = computed(() => {
       return "L2 本机安装记录关联";
     case "l2PeSignature":
       return "L2 程序数字/版本签名";
+    case "l3Ai":
+      return "🤖 L3 AI 智能顾问";
     case "systemVirtual":
       return "系统卷空间对齐虚拟块";
     default:
       return "未命中已知软件特征";
   }
 });
+
+const aiAdviceBanner = computed(() => {
+  if (detail.value?.semantic.source !== "l3Ai") return null;
+  switch (detail.value.semantic.aiAdviceLevel) {
+    case "safeCache":
+      return {
+        cls: "bg-indigo-50 border-indigo-200 text-indigo-900",
+        text: "AI 评估：疑似临时缓存或软件残留。为防误判，仅开放右侧单项二次确认移入回收站，绝不自动进入批量购物车。",
+      };
+    case "cautionData":
+      return {
+        cls: "bg-amber-50 border-amber-200 text-amber-900",
+        text: "AI 评估：可能包含个人业务数据或软件配置，已保持只读保护，建议保留或打开文件夹自行核实。",
+      };
+    case "coreSystem":
+      return {
+        cls: "bg-rose-50 border-rose-200 text-rose-900",
+        text: "AI 评估：疑似软件核心组件或运行依赖，已锁定为只读保护，请勿随意删除。",
+      };
+    default:
+      return {
+        cls: "bg-slate-50 border-slate-200 text-slate-700",
+        text: "AI 评估：现有目录结构特征不足以准确判断用途，已保持只读保护，建议打开文件夹查看。",
+      };
+  }
+});
+
+const canShowAiAdvisor = computed(() => {
+  const d = detail.value;
+  if (!d || !scanStore.aiConfig.enabled) return false;
+  if (d.kind !== "directory") return false;
+  const src = d.semantic.source;
+  if (
+    src !== "unclassified" &&
+    src !== "l2Registry" &&
+    src !== "l2PeSignature" &&
+    src !== "l3Ai"
+  ) {
+    return false;
+  }
+  const r = d.semantic.riskLevel;
+  if (r.kind === "red" || r.kind === "recycleBin") return false;
+  if (r.kind === "yellow" && (r.action === "guideOnly" || r.action === "systemCleanTool")) {
+    return false;
+  }
+  return true;
+});
+
+const isAnalyzingCurrent = computed(
+  () => detail.value !== null && scanStore.aiAnalyzingNodeId === detail.value.nodeId
+);
+
+const isAnalyzingAny = computed(() => scanStore.aiAnalyzingNodeId !== null);
 
 const lastModifiedText = computed(() => {
   const mt = detail.value?.latestMtime ?? 0;
@@ -75,10 +144,38 @@ const inCart = computed(() =>
   detail.value ? cartStore.isInCart(detail.value.nodeId) : false
 );
 
-const maskedPreviewPath = computed(() => {
+const maskedFallbackPath = computed(() => {
   const p = detail.value?.fullPath ?? "";
-  return p.replace(/C:\\Users\\[^\\]+/i, "%USERPROFILE%").replace(/\\/g, "/");
+  return p.replace(/^[A-Za-z]:\\Users\\[^\\]+/i, "%USERPROFILE%").replace(/\\/g, "/");
 });
+
+async function handleAnalyzeWithAi(forceRefresh: boolean) {
+  if (!detail.value) return;
+  await scanStore.analyzeNodeWithAi(detail.value.nodeId, forceRefresh);
+}
+
+async function toggleSanitizedFeatures() {
+  featuresOpen.value = !featuresOpen.value;
+  if (!featuresOpen.value || !detail.value) return;
+  if (sanitizedFeatures.value) return;
+  const reqNodeId = detail.value.nodeId;
+  featuresLoading.value = true;
+  featuresError.value = null;
+  try {
+    const result = await tauriApi.getNodeSanitizedFeatures(reqNodeId);
+    if (detail.value?.nodeId === reqNodeId) {
+      sanitizedFeatures.value = result;
+    }
+  } catch (err) {
+    if (detail.value?.nodeId === reqNodeId) {
+      featuresError.value = String(err);
+    }
+  } finally {
+    if (detail.value?.nodeId === reqNodeId) {
+      featuresLoading.value = false;
+    }
+  }
+}
 
 function handleToggleCart() {
   if (!detail.value) return;
@@ -184,6 +281,14 @@ async function openSystemTool(kind: "recycle_bin" | "disk_cleanup") {
         🔎 <strong>疑似已卸载软件残留：</strong>本机已安装软件清单中未查到此程序，建议点击下方按钮打开文件夹确认后清理。
       </div>
 
+      <!-- L3 AI 风险倾向评估提示条 -->
+      <div
+        v-if="aiAdviceBanner"
+        :class="['rounded-lg border px-3 py-2 text-xs leading-relaxed', aiAdviceBanner.cls]"
+      >
+        🤖 {{ aiAdviceBanner.text }}
+      </div>
+
       <!-- 两段式白话说明书 -->
       <div class="space-y-2.5 text-xs leading-relaxed">
         <div class="rounded-lg bg-slate-50 p-2.5 border border-slate-100">
@@ -228,14 +333,85 @@ async function openSystemTool(kind: "recycle_bin" | "disk_cleanup") {
         compact
       />
 
-      <!-- 专属扩展区：V1.5 脱敏 AI 目录顾问预览 -->
+      <!-- 专属扩展区：L3 AI 智能目录顾问 -->
       <div
-        v-if="risk?.kind === 'unknown' && aiPreviewOpen"
-        class="rounded-lg border border-slate-200 bg-slate-50 p-2.5 text-[11px] text-slate-700 space-y-1"
+        v-if="canShowAiAdvisor"
+        class="rounded-xl border border-indigo-200 bg-indigo-50/50 p-3 space-y-2"
       >
-        <div class="font-semibold text-slate-800">V1.5 脱敏特征预览（本地零联网）</div>
-        <div>脱敏路径：<code class="text-slate-900">{{ maskedPreviewPath }}</code></div>
-        <div>仅向 AI 发送脱敏结构与扩展名分布，绝不读取任何文件内容。</div>
+        <div class="flex items-center justify-between gap-2">
+          <span class="text-xs font-semibold text-indigo-950">✨ AI 目录用途顾问</span>
+          <button
+            data-testid="btn-ai-features-toggle"
+            type="button"
+            @click="toggleSanitizedFeatures"
+            class="text-[11px] text-indigo-700 hover:underline cursor-pointer"
+          >
+            {{ featuresOpen ? "收起脱敏特征" : "👁️ 查看发送给 AI 的脱敏特征" }}
+          </button>
+        </div>
+
+        <button
+          v-if="detail.semantic.source !== 'l3Ai'"
+          data-testid="btn-ai-analyze"
+          type="button"
+          :disabled="isAnalyzingAny"
+          @click="handleAnalyzeWithAi(false)"
+          class="w-full rounded-lg bg-indigo-600 px-3 py-2 text-xs font-semibold text-white hover:bg-indigo-700 transition cursor-pointer disabled:opacity-50"
+        >
+          {{
+            isAnalyzingCurrent
+              ? "⏳ AI 正在分析脱敏目录特征..."
+              : detail.semantic.source === "unclassified"
+                ? "✨ 让 AI 分析这个文件夹的作用"
+                : "✨ 让 AI 深度解读这个文件夹的用途"
+          }}
+        </button>
+        <button
+          v-else
+          data-testid="btn-ai-reanalyze"
+          type="button"
+          :disabled="isAnalyzingAny"
+          @click="handleAnalyzeWithAi(true)"
+          class="w-full rounded-lg border border-indigo-300 bg-white px-3 py-1.5 text-xs font-medium text-indigo-800 hover:bg-indigo-50 transition cursor-pointer disabled:opacity-50"
+        >
+          {{ isAnalyzingCurrent ? "⏳ AI 正在重新分析..." : "🔄 重新让 AI 分析（忽略本地缓存）" }}
+        </button>
+
+        <div
+          v-if="featuresOpen"
+          class="rounded-lg border border-indigo-100 bg-white p-2.5 text-[11px] text-slate-700 space-y-1"
+        >
+          <div class="font-semibold text-slate-800">实际上传的脱敏结构特征（零文件内容）</div>
+          <div v-if="featuresLoading" class="text-slate-400">正在提取脱敏特征...</div>
+          <div v-else-if="featuresError" class="text-rose-600">提取失败：{{ featuresError }}</div>
+          <template v-else-if="sanitizedFeatures">
+            <div>
+              脱敏路径：<code class="text-slate-900 break-all">{{ sanitizedFeatures.maskedRelPath }}</code>
+            </div>
+            <div>
+              统计摘要：{{ formatBytes(sanitizedFeatures.totalSizeBytes) }} ·
+              {{ sanitizedFeatures.fileCount }} 个文件 ·
+              {{ sanitizedFeatures.daysSinceModified }} 天前修改
+            </div>
+            <div v-if="sanitizedFeatures.childDirNames.length > 0">
+              子目录名（前 {{ sanitizedFeatures.childDirNames.length }} 项）：
+              <span class="font-mono text-slate-800">{{ sanitizedFeatures.childDirNames.join(", ") }}</span>
+            </div>
+            <div v-if="sanitizedFeatures.topExtensions.length > 0">
+              扩展名占比：
+              <span class="font-mono text-slate-800">
+                {{
+                  sanitizedFeatures.topExtensions
+                    .map(([ext, pct]) => `.${ext} (${pct.toFixed(1)}%)`)
+                    .join(" / ")
+                }}
+              </span>
+            </div>
+          </template>
+          <div v-else>
+            脱敏路径：<code class="text-slate-900 break-all">{{ maskedFallbackPath }}</code>
+          </div>
+        </div>
       </div>
 
       <!-- 七态权限隔离操作按钮区 -->
@@ -304,15 +480,12 @@ async function openSystemTool(kind: "recycle_bin" | "disk_cleanup") {
         </button>
 
         <!-- 6. Unknown -->
-        <button
+        <div
           v-else-if="risk?.kind === 'unknown'"
-          data-testid="btn-ai-preview"
-          type="button"
-          @click="aiPreviewOpen = !aiPreviewOpen"
-          class="w-full rounded-lg border border-slate-300 bg-slate-50 px-3 py-2 text-xs font-medium text-slate-700 hover:bg-slate-100 cursor-pointer"
+          class="w-full rounded-lg bg-slate-50 border border-slate-200 px-3 py-2 text-xs text-slate-600 text-center"
         >
-          ✨ 预览 V1.5 脱敏 AI 目录顾问（V1.0 纯离线）
-        </button>
+          🛡️ 默认只读保护 · 请先确认用途后再手动处置
+        </div>
 
         <!-- 次级辅助按钮组 -->
         <div class="flex flex-wrap gap-2">
