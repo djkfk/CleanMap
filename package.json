@@ -2,6 +2,7 @@
   "name": "clearmap",
   "private": true,
   "version": "1.5.0",
+  "license": "MIT",
   "type": "module",
   "scripts": {
     "dev": "vite",

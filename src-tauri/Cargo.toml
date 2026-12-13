@@ -3,6 +3,7 @@ name = "clearmap"
 version = "1.5.0"
 description = "明白清 ClearMap - 智能磁盘空间可视化分析与安全清理工具"
 authors = ["ClearMap"]
+license = "MIT"
 edition = "2021"
 
 [lib]
