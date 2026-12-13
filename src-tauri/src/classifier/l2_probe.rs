@@ -13,6 +13,7 @@ use windows::Win32::System::Registry::{
 };
 
 use crate::classifier::anchor::{normalize_win_path, AnchorMap};
+use crate::cleaner::guard::assert_not_hardcoded_forbidden;
 use crate::models::{
     L2BatchUpdatedItem, L2BatchUpdatedPayload, NodeKind, RiskLevel, SemanticInfo, SemanticSource,
     YellowAction,
@@ -319,6 +320,77 @@ fn find_first_pe_within_depth(root: &Path, max_depth: usize) -> Option<PathBuf> 
     dll_fallback
 }
 
+fn is_aggregator_container_name(store: &TreeStore, id: NodeId) -> bool {
+    let node = store.node(id);
+    if let Some(pid) = node.parent {
+        if store.node(pid).name.eq_ignore_ascii_case("Users") {
+            return true;
+        }
+    }
+    let name = node.name.as_ref();
+    name.eq_ignore_ascii_case("Users")
+        || name.eq_ignore_ascii_case("AppData")
+        || name.eq_ignore_ascii_case("Local")
+        || name.eq_ignore_ascii_case("Roaming")
+        || name.eq_ignore_ascii_case("LocalLow")
+        || name.eq_ignore_ascii_case("Programs")
+        || name.eq_ignore_ascii_case("Default")
+        || name.eq_ignore_ascii_case("Public")
+        || name.eq_ignore_ascii_case("All Users")
+        || name.eq_ignore_ascii_case("Microsoft")
+        || name.eq_ignore_ascii_case("Google")
+        || name.eq_ignore_ascii_case("Tencent")
+        || name.eq_ignore_ascii_case("Apple")
+        || name.eq_ignore_ascii_case("Adobe")
+        || name.eq_ignore_ascii_case("JetBrains")
+        || name.eq_ignore_ascii_case("NetEase")
+        || name.eq_ignore_ascii_case("Alibaba")
+        || name.eq_ignore_ascii_case("ByteDance")
+        || name.eq_ignore_ascii_case("Common Files")
+        || name.eq_ignore_ascii_case("Packages")
+        || name.eq_ignore_ascii_case("WindowsApps")
+}
+
+fn has_l1_or_protected_descendant(store: &TreeStore, id: NodeId) -> bool {
+    let mut stack: Vec<NodeId> = store.node(id).children.clone();
+    while let Some(cur) = stack.pop() {
+        let n = store.node(cur);
+        if matches!(
+            n.semantic.source,
+            SemanticSource::L1Builtin
+                | SemanticSource::L1Fingerprint
+                | SemanticSource::SystemVirtual
+        ) || matches!(
+            n.semantic.risk_level,
+            RiskLevel::Red
+                | RiskLevel::RecycleBin
+                | RiskLevel::Yellow {
+                    action: YellowAction::GuideOnly | YellowAction::SystemCleanTool
+                }
+        ) {
+            return true;
+        }
+        for &cid in &n.children {
+            stack.push(cid);
+        }
+    }
+    false
+}
+
+pub fn is_l2_ineligible_container(store: &TreeStore, id: NodeId, anchors: &AnchorMap) -> bool {
+    if id == store.root_id() || store.node(id).kind != NodeKind::Directory {
+        return true;
+    }
+    let full_path = store.full_path(id);
+    if assert_not_hardcoded_forbidden(&full_path, anchors).is_err() {
+        return true;
+    }
+    if is_aggregator_container_name(store, id) {
+        return true;
+    }
+    has_l1_or_protected_descendant(store, id)
+}
+
 pub fn probe_single_node_l2(
     store: &mut TreeStore,
     id: NodeId,
@@ -326,7 +398,7 @@ pub fn probe_single_node_l2(
     anchors: &AnchorMap,
 ) -> bool {
     if store.node(id).semantic.source != SemanticSource::Unclassified
-        || store.node(id).kind != NodeKind::Directory
+        || is_l2_ineligible_container(store, id, anchors)
     {
         return false;
     }
@@ -343,7 +415,9 @@ pub fn probe_single_node_l2_with_pe_hint(
     anchors: &AnchorMap,
     pe_hint: Option<PeSignatureInfo>,
 ) -> bool {
-    if store.node(id).semantic.source != SemanticSource::Unclassified {
+    if store.node(id).semantic.source != SemanticSource::Unclassified
+        || is_l2_ineligible_container(store, id, anchors)
+    {
         return false;
     }
     let full_path = store.full_path(id);
@@ -458,7 +532,7 @@ pub fn probe_single_node_l2_with_pe_hint(
     false
 }
 
-pub fn collect_l2_background_candidates(store: &TreeStore) -> Vec<NodeId> {
+pub fn collect_l2_background_candidates(store: &TreeStore, anchors: &AnchorMap) -> Vec<NodeId> {
     let mut list: Vec<(NodeId, u64)> = store
         .nodes()
         .iter()
@@ -467,6 +541,7 @@ pub fn collect_l2_background_candidates(store: &TreeStore) -> Vec<NodeId> {
                 && n.kind == NodeKind::Directory
                 && n.semantic.source == SemanticSource::Unclassified
                 && n.total_disk_size >= L2_ASYNC_MIN_SIZE_BYTES
+                && !is_l2_ineligible_container(store, n.id, anchors)
         })
         .map(|n| (n.id, n.total_disk_size))
         .collect();
@@ -490,7 +565,7 @@ pub fn spawn_l2_background_enrichment<F>(
             let Some(store) = guard.as_ref() else {
                 return;
             };
-            collect_l2_background_candidates(store)
+            collect_l2_background_candidates(store, &anchors)
         };
         if candidates.is_empty() {
             return;
@@ -597,5 +672,48 @@ mod tests {
                 action: YellowAction::ConfirmRecycle
             }
         );
+    }
+
+    #[test]
+    fn test_l2_never_labels_system_roots_or_vendor_aggregator_containers() {
+        let anchors = AnchorMap::for_path_for_test(r"C:\Users\an");
+        let mut store = TreeStore::new("C:\\");
+        let root = store.root_id();
+        let users = store.add_node(Some(root), "Users", NodeKind::Directory, 0, 10, false);
+        let user = store.add_node(Some(users), "an", NodeKind::Directory, 0, 10, false);
+        let appdata = store.add_node(Some(user), "AppData", NodeKind::Directory, 0, 10, false);
+        let local = store.add_node(Some(appdata), "Local", NodeKind::Directory, 0, 10, false);
+        let workbuddy = store.add_node(Some(local), "WorkBuddy", NodeKind::Directory, 0, 10, false);
+        store.add_node(Some(workbuddy), "WorkBuddy.exe", NodeKind::LargeFile, 50_000_000, 10, false);
+
+        let roaming = store.add_node(Some(appdata), "Roaming", NodeKind::Directory, 0, 10, false);
+        let tencent = store.add_node(Some(roaming), "Tencent", NodeKind::Directory, 0, 10, false);
+        let teniodl = store.add_node(Some(tencent), "TenioDL", NodeKind::Directory, 0, 10, false);
+        store.add_node(Some(teniodl), "TenioDL.dll", NodeKind::LargeFile, 80_000_000, 10, false);
+        store.finalize_rollup(130_000_000, true);
+
+        let empty_reg = UninstallRegistryIndex::default();
+        let workbuddy_pe = Some(PeSignatureInfo {
+            product_name: Some("WorkBuddy".to_string()),
+            company_name: Some("Tencent Technology (Shenzhen) Company Limited".to_string()),
+            file_description: None,
+        });
+        let teniodl_pe = Some(PeSignatureInfo {
+            product_name: Some("Tencent TenioDL".to_string()),
+            company_name: Some("Tencent".to_string()),
+            file_description: None,
+        });
+
+        // 系统/用户根容器与多软件厂商聚合容器绝不能被 L2 误标
+        assert!(!probe_single_node_l2_with_pe_hint(&mut store, users, &empty_reg, &anchors, workbuddy_pe.clone()));
+        assert!(!probe_single_node_l2_with_pe_hint(&mut store, user, &empty_reg, &anchors, workbuddy_pe.clone()));
+        assert!(!probe_single_node_l2_with_pe_hint(&mut store, appdata, &empty_reg, &anchors, workbuddy_pe.clone()));
+        assert!(!probe_single_node_l2_with_pe_hint(&mut store, local, &empty_reg, &anchors, workbuddy_pe.clone()));
+        assert!(!probe_single_node_l2_with_pe_hint(&mut store, roaming, &empty_reg, &anchors, teniodl_pe.clone()));
+        assert!(!probe_single_node_l2_with_pe_hint(&mut store, tencent, &empty_reg, &anchors, teniodl_pe.clone()));
+
+        // 独立软件目录 WorkBuddy / TenioDL 仍可正常由 L2 识别
+        assert!(probe_single_node_l2_with_pe_hint(&mut store, workbuddy, &empty_reg, &anchors, workbuddy_pe));
+        assert!(probe_single_node_l2_with_pe_hint(&mut store, teniodl, &empty_reg, &anchors, teniodl_pe));
     }
 }

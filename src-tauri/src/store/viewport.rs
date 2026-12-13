@@ -19,10 +19,22 @@ fn is_known_container_name(store: &TreeStore, id: NodeId) -> bool {
         || name.eq_ignore_ascii_case("Local")
         || name.eq_ignore_ascii_case("Roaming")
         || name.eq_ignore_ascii_case("LocalLow")
+        || name.eq_ignore_ascii_case("Programs")
         || name.eq_ignore_ascii_case("Default")
+        || name.eq_ignore_ascii_case("Public")
+        || name.eq_ignore_ascii_case("All Users")
         || name.eq_ignore_ascii_case("Microsoft")
         || name.eq_ignore_ascii_case("Google")
         || name.eq_ignore_ascii_case("Tencent")
+        || name.eq_ignore_ascii_case("Apple")
+        || name.eq_ignore_ascii_case("Adobe")
+        || name.eq_ignore_ascii_case("JetBrains")
+        || name.eq_ignore_ascii_case("NetEase")
+        || name.eq_ignore_ascii_case("Alibaba")
+        || name.eq_ignore_ascii_case("ByteDance")
+        || name.eq_ignore_ascii_case("Common Files")
+        || name.eq_ignore_ascii_case("Packages")
+        || name.eq_ignore_ascii_case("WindowsApps")
 }
 
 fn has_l1_descendant(store: &TreeStore, id: NodeId) -> bool {

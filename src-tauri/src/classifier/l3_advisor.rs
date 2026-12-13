@@ -123,7 +123,7 @@ impl AiDirectoryAdvisor for OpenAiCompatibleAdvisor {
         let payload = json!({
             "model": self.model.trim(),
             "temperature": 0.2,
-            "max_tokens": 450,
+            "max_tokens": 2048,
             "messages": [
                 { "role": "system", "content": SYSTEM_PROMPT },
                 { "role": "user", "content": user_prompt }
@@ -158,7 +158,7 @@ pub fn test_openai_connection(
     let payload = json!({
         "model": model.trim(),
         "temperature": 0.0,
-        "max_tokens": 32,
+        "max_tokens": 64,
         "messages": [
             { "role": "user", "content": "请仅回复 OK" }
         ]
@@ -221,43 +221,167 @@ fn strip_think_blocks(input: &str) -> String {
             break;
         }
     }
+    let lower_after = s.to_ascii_lowercase();
+    if let Some(close_idx) = lower_after.rfind("</think>") {
+        s = s[close_idx + "</think>".len()..].to_string();
+    }
     s
 }
 
-fn extract_first_json_object(input: &str) -> Option<&str> {
+fn extract_all_json_objects(input: &str) -> Vec<&str> {
     let bytes = input.as_bytes();
-    let start = input.find('{')?;
-    let mut depth = 0usize;
+    let mut out = Vec::new();
+    let mut pos = 0;
+
+    while pos < bytes.len() {
+        let Some(rel_start) = input[pos..].find('{') else {
+            break;
+        };
+        let start = pos + rel_start;
+        let mut depth = 0usize;
+        let mut in_string = false;
+        let mut escaped = false;
+        let mut found_end = None;
+
+        for (rel_idx, &b) in bytes[start..].iter().enumerate() {
+            if in_string {
+                if escaped {
+                    escaped = false;
+                } else if b == b'\\' {
+                    escaped = true;
+                } else if b == b'"' {
+                    in_string = false;
+                }
+                continue;
+            }
+            match b {
+                b'"' => in_string = true,
+                b'{' => depth += 1,
+                b'}' => {
+                    if depth == 0 {
+                        break;
+                    }
+                    depth -= 1;
+                    if depth == 0 {
+                        found_end = Some(start + rel_idx + 1);
+                        break;
+                    }
+                }
+                _ => {}
+            }
+        }
+
+        if let Some(end) = found_end {
+            out.push(&input[start..end]);
+            pos = end;
+        } else {
+            pos = start + 1;
+        }
+    }
+    out
+}
+
+fn escape_raw_newlines_in_json_strings(input: &str) -> String {
+    let mut out = String::with_capacity(input.len());
     let mut in_string = false;
     let mut escaped = false;
-
-    for (rel_idx, &b) in bytes[start..].iter().enumerate() {
+    for ch in input.chars() {
         if in_string {
             if escaped {
                 escaped = false;
-            } else if b == b'\\' {
+                out.push(ch);
+            } else if ch == '\\' {
                 escaped = true;
-            } else if b == b'"' {
+                out.push(ch);
+            } else if ch == '"' {
                 in_string = false;
+                out.push(ch);
+            } else if ch == '\n' {
+                out.push_str("\\n");
+            } else if ch == '\r' {
+                // drop raw CR inside JSON string
+            } else {
+                out.push(ch);
             }
-            continue;
-        }
-        match b {
-            b'"' => in_string = true,
-            b'{' => depth += 1,
-            b'}' => {
-                if depth == 0 {
-                    return None;
-                }
-                depth -= 1;
-                if depth == 0 {
-                    return Some(&input[start..start + rel_idx + 1]);
-                }
+        } else {
+            if ch == '"' {
+                in_string = true;
             }
-            _ => {}
+            out.push(ch);
         }
     }
-    None
+    out
+}
+
+fn deserialize_null_as_empty<'de, D>(deserializer: D) -> Result<String, D::Error>
+where
+    D: serde::Deserializer<'de>,
+{
+    let opt = Option::<String>::deserialize(deserializer)?;
+    Ok(opt.unwrap_or_default())
+}
+
+fn extract_json_string_field_loose(input: &str, key: &str) -> Option<String> {
+    let needle = format!("\"{key}\"");
+    let key_idx = input.find(&needle)?;
+    let rest = &input[key_idx + needle.len()..];
+    let colon_idx = rest.find(':')?;
+    let after_colon = rest[colon_idx + 1..].trim_start();
+    if after_colon.starts_with("null") {
+        return None;
+    }
+    if !after_colon.starts_with('"') {
+        return None;
+    }
+    let mut out = String::new();
+    let mut escaped = false;
+    for ch in after_colon[1..].chars() {
+        if escaped {
+            match ch {
+                'n' => out.push('\n'),
+                't' => out.push(' '),
+                'r' => {}
+                other => out.push(other),
+            }
+            escaped = false;
+        } else if ch == '\\' {
+            escaped = true;
+        } else if ch == '"' {
+            break;
+        } else {
+            out.push(ch);
+        }
+    }
+    let trimmed = out.trim().to_string();
+    if trimmed.is_empty() {
+        None
+    } else {
+        Some(trimmed)
+    }
+}
+
+fn salvage_truncated_json(input: &str) -> Option<RawLlmAdvice> {
+    if !input.contains('{') {
+        return None;
+    }
+    let display_name = extract_json_string_field_loose(input, "displayName").unwrap_or_default();
+    let vendor = extract_json_string_field_loose(input, "vendor");
+    let advice_level = extract_json_string_field_loose(input, "adviceLevel");
+    let what_is_it = extract_json_string_field_loose(input, "whatIsIt").unwrap_or_default();
+    let impact_of_delete =
+        extract_json_string_field_loose(input, "impactOfDelete").unwrap_or_default();
+
+    if display_name.is_empty() && what_is_it.is_empty() && impact_of_delete.is_empty() {
+        return None;
+    }
+
+    Some(RawLlmAdvice {
+        display_name,
+        vendor,
+        advice_level,
+        what_is_it,
+        impact_of_delete,
+    })
 }
 
 fn truncate_chars(s: &str, max_chars: usize) -> String {
@@ -267,32 +391,19 @@ fn truncate_chars(s: &str, max_chars: usize) -> String {
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
 struct RawLlmAdvice {
-    #[serde(default)]
+    #[serde(default, deserialize_with = "deserialize_null_as_empty")]
     display_name: String,
     #[serde(default)]
     vendor: Option<String>,
     #[serde(default)]
     advice_level: Option<String>,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "deserialize_null_as_empty")]
     what_is_it: String,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "deserialize_null_as_empty")]
     impact_of_delete: String,
 }
 
-pub fn parse_ai_advice_from_chat_response(raw_http_body: &str) -> Result<AiAdviceResult, AdvisorError> {
-    let root: Value = serde_json::from_str(raw_http_body)
-        .map_err(|e| AdvisorError::InvalidResponse(format!("HTTP 响应不是合法 JSON: {e}")))?;
-    let content = extract_message_content(&root)
-        .ok_or_else(|| AdvisorError::InvalidResponse("模型未返回有效文本内容".to_string()))?;
-
-    let no_think = strip_think_blocks(&content);
-    let json_slice = extract_first_json_object(&no_think).ok_or_else(|| {
-        AdvisorError::InvalidResponse("模型回复中未找到合法 JSON 对象".to_string())
-    })?;
-
-    let raw: RawLlmAdvice = serde_json::from_str(json_slice)
-        .map_err(|e| AdvisorError::InvalidResponse(format!("JSON 结构不匹配: {e}")))?;
-
+fn build_advice_from_raw(raw: RawLlmAdvice) -> AiAdviceResult {
     let advice_level = match raw
         .advice_level
         .as_deref()
@@ -315,7 +426,7 @@ pub fn parse_ai_advice_from_chat_response(raw_http_body: &str) -> Result<AiAdvic
     let what_is_it = truncate_chars(&raw.what_is_it, 240);
     let impact_of_delete = truncate_chars(&raw.impact_of_delete, 240);
 
-    Ok(AiAdviceResult {
+    AiAdviceResult {
         display_name: truncate_chars(&raw.display_name, 40),
         vendor,
         advice_level,
@@ -329,7 +440,80 @@ pub fn parse_ai_advice_from_chat_response(raw_http_body: &str) -> Result<AiAdvic
         } else {
             impact_of_delete
         },
-    })
+    }
+}
+
+pub fn parse_ai_advice_from_chat_response(raw_http_body: &str) -> Result<AiAdviceResult, AdvisorError> {
+    let root: Value = serde_json::from_str(raw_http_body)
+        .map_err(|e| AdvisorError::InvalidResponse(format!("HTTP 响应不是合法 JSON: {e}")))?;
+    let finish_reason = root
+        .get("choices")
+        .and_then(|c| c.as_array())
+        .and_then(|a| a.first())
+        .and_then(|f| f.get("finish_reason"))
+        .and_then(|v| v.as_str())
+        .unwrap_or("");
+
+    let content = extract_message_content(&root).ok_or_else(|| {
+        if finish_reason == "length" {
+            AdvisorError::InvalidResponse(
+                "模型在思考阶段耗尽输出长度，请切换对话模型（如 deepseek-chat）后重试".to_string(),
+            )
+        } else {
+            AdvisorError::InvalidResponse("模型未返回有效文本内容".to_string())
+        }
+    })?;
+
+    let no_think = strip_think_blocks(&content);
+
+    // 1. 优先尝试所有完整平衡 JSON 对象（从后往前，规避前文思考中的花括号干扰）
+    let candidates = extract_all_json_objects(&no_think);
+    for candidate in candidates.into_iter().rev() {
+        let sanitized = escape_raw_newlines_in_json_strings(candidate);
+        if let Ok(raw) = serde_json::from_str::<RawLlmAdvice>(&sanitized) {
+            return Ok(build_advice_from_raw(raw));
+        }
+    }
+
+    // 2. 抢救因长度截断缺少闭合大括号的半截 JSON
+    if let Some(salvaged) = salvage_truncated_json(&no_think) {
+        return Ok(build_advice_from_raw(salvaged));
+    }
+
+    // 3. 纯中文自然语言回复优雅降级（仅限长文本有效描述，并强制只读 Unknown 保护）
+    let plain_clean: String = no_think
+        .replace("```json", "")
+        .replace("```", "")
+        .lines()
+        .map(str::trim)
+        .filter(|l| !l.is_empty())
+        .collect::<Vec<_>>()
+        .join(" ");
+    let cjk_count = plain_clean
+        .chars()
+        .filter(|c| ('\u{4E00}'..='\u{9FFF}').contains(c))
+        .count();
+    if plain_clean.chars().count() >= 20 && cjk_count >= 8 && !plain_clean.contains('{') {
+        return Ok(AiAdviceResult {
+            display_name: String::new(),
+            vendor: None,
+            advice_level: AiAdviceLevel::Unknown,
+            what_is_it: truncate_chars(&plain_clean, 240),
+            impact_of_delete:
+                "AI 未按结构化风险格式返回，已默认保持只读保护；请结合上方说明并打开文件夹核实。"
+                    .to_string(),
+        });
+    }
+
+    let preview: String = no_think.trim().chars().take(80).collect();
+    if finish_reason == "length" {
+        return Err(AdvisorError::InvalidResponse(format!(
+            "模型回复被长度截断且无法提取有效结论（建议改用 deepseek-chat）：{preview}"
+        )));
+    }
+    Err(AdvisorError::InvalidResponse(format!(
+        "模型回复中未找到合法 JSON 对象（返回摘要：{preview}）"
+    )))
 }
 
 pub fn has_protected_descendant(store: &TreeStore, id: NodeId) -> bool {
@@ -839,5 +1023,46 @@ mod tests {
         assert!(has_protected_descendant(&store, parent));
         let clamped = apply_l3_safety_clamp(&store, parent, &anchors, &safe_advice);
         assert_eq!(clamped.risk_level, RiskLevel::Unknown);
+    }
+
+    #[test]
+    fn test_parse_ai_advice_handles_orphan_think_truncated_json_and_plain_text_fallback() {
+        // 1. 仅含闭合 </think> 且思考段落中夹杂花括号噪声，正文才是目标 JSON
+        let orphan_think = r#"{
+            "choices": [{
+                "message": {
+                    "content": "思考过程提到 {not_json} 干扰信息</think>\n{\"displayName\":\"腾讯下载组件\",\"vendor\":\"Tencent\",\"adviceLevel\":\"cautionData\",\"whatIsIt\":\"腾讯系游戏与软件的后台下载模块目录。\",\"impactOfDelete\":\"删除后部分腾讯软件更新可能需重新拉取组件。\"}"
+                }
+            }]
+        }"#;
+        let p1 = parse_ai_advice_from_chat_response(orphan_think).expect("parse after </think>");
+        assert_eq!(p1.display_name, "腾讯下载组件");
+        assert_eq!(p1.advice_level, AiAdviceLevel::CautionData);
+
+        // 2. 因输出长度截断缺少结尾 } 的半截 JSON 仍应能抢救关键字段
+        let truncated = r#"{
+            "choices": [{
+                "finish_reason": "length",
+                "message": {
+                    "content": "{\"displayName\":\"显卡着色器缓存\",\"vendor\":\"NVIDIA\",\"adviceLevel\":\"safeCache\",\"whatIsIt\":\"用于加速游戏加载的临时编译缓存\",\"impactOfDelete\":\"删除后会自动重新"
+                }
+            }]
+        }"#;
+        let p2 = parse_ai_advice_from_chat_response(truncated).expect("salvage truncated json");
+        assert_eq!(p2.display_name, "显卡着色器缓存");
+        assert_eq!(p2.advice_level, AiAdviceLevel::SafeCache);
+        assert!(p2.what_is_it.contains("缓存"));
+
+        // 3. 模型返回纯中文非 JSON 说明时，应降级展示中文解读并保持 Unknown 只读保护
+        let plain_cn = r#"{
+            "choices": [{
+                "message": {
+                    "content": "该目录通常是腾讯系列软件的公共组件与下载缓存目录，里面可能存放多款腾讯应用的共享数据，删除前请先确认是否仍在使用相关软件。"
+                }
+            }]
+        }"#;
+        let p3 = parse_ai_advice_from_chat_response(plain_cn).expect("fallback plain chinese");
+        assert_eq!(p3.advice_level, AiAdviceLevel::Unknown);
+        assert!(p3.what_is_it.contains("腾讯系列软件"));
     }
 }
