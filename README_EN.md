@@ -8,11 +8,11 @@
 
 [简体中文](./README.md) | English
 
-[![Version](https://img.shields.io/badge/version-v1.5.0-10b981?style=flat-square)](./release)
+[![Version](https://img.shields.io/badge/version-v1.5.0-10b981?style=flat-square)](https://github.com/djkfk/CleanMap/releases)
 [![Platform](https://img.shields.io/badge/platform-Windows%2010%20%2F%2011%20x64-0078d6?style=flat-square)](./src-tauri/tauri.conf.json)
 [![Stack](https://img.shields.io/badge/stack-Tauri%20v2%20%2B%20Rust%20%2B%20Vue%203-f97316?style=flat-square)](./package.json)
-[![Installer](https://img.shields.io/badge/setup-1.29%20MiB-0ea5e9?style=flat-square)](./release)
-[![Portable](https://img.shields.io/badge/portable-3.51%20MiB-6366f1?style=flat-square)](./release)
+[![Installer](https://img.shields.io/badge/setup-1.29%20MiB-0ea5e9?style=flat-square)](https://github.com/djkfk/CleanMap/releases)
+[![Portable](https://img.shields.io/badge/portable-3.51%20MiB-6366f1?style=flat-square)](https://github.com/djkfk/CleanMap/releases)
 [![License: MIT](https://img.shields.io/badge/license-MIT-3b82f6?style=flat-square)](./LICENSE)
 
 </div>
@@ -78,7 +78,7 @@ Built with **Tauri v2 + Rust + Vue 3**, **ClearMap** eliminates adware, backgrou
 
 ### Pre-Built Releases
 
-Download pre-built binaries from the [`release/`](./release) directory (or GitHub Releases):
+Download pre-built binaries from [GitHub Releases](https://github.com/djkfk/CleanMap/releases) (or build locally following the instructions below):
 
 | Version | Distribution | Filename | Size | Best For |
 | :---: | :--- | :--- | :---: | :--- |
@@ -174,17 +174,9 @@ CleanMap/
 │   │   ├── privilege.rs            # UAC elevation helper & 3-segment drive capacity reader
 │   │   └── commands.rs             # 18 IPC handlers & concurrency orchestration
 │   └── tests/real_c_drive_bench.rs # Read-only real C:\ drive accuracy & performance benchmark
-├── docs/                           # Engineering specs, PRD, UX docs, and acceptance test report (Chinese)
-└── release/                        # Pre-built NSIS installer and portable binaries
+├── package.json                    # Frontend dependencies & scripts
+└── LICENSE                         # MIT License
 ```
-
-### Engineering Documentation (Chinese)
-
-- [Product Requirements Document (PRD)](./docs/智能磁盘空间分析与清理工具_PRD.md)
-- [Technical Architecture Design](./docs/智能磁盘空间分析与清理工具_技术架构设计文档.md)
-- [Interaction & UX Specification](./docs/智能磁盘空间分析与清理工具_交互设计说明文档.md)
-- [L3 AI Directory Advisor Technical Design](./docs/superpowers/specs/2026-12-12-l3-ai-advisor-design.md)
-- [V1.0 Acceptance Test Report](./docs/V1.0_验收测试报告.md)
 
 ---
 

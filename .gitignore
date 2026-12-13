@@ -15,3 +15,6 @@ release/
 .DS_Store
 Thumbs.db
 .superpowers/
+
+# Internal Docs
+docs/

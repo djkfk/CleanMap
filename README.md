@@ -8,11 +8,11 @@
 
 简体中文 | [English](./README_EN.md)
 
-[![Version](https://img.shields.io/badge/version-v1.5.0-10b981?style=flat-square)](./release)
+[![Version](https://img.shields.io/badge/version-v1.5.0-10b981?style=flat-square)](https://github.com/djkfk/CleanMap/releases)
 [![Platform](https://img.shields.io/badge/platform-Windows%2010%20%2F%2011%20x64-0078d6?style=flat-square)](./src-tauri/tauri.conf.json)
 [![Stack](https://img.shields.io/badge/stack-Tauri%20v2%20%2B%20Rust%20%2B%20Vue%203-f97316?style=flat-square)](./package.json)
-[![Installer](https://img.shields.io/badge/setup-1.29%20MiB-0ea5e9?style=flat-square)](./release)
-[![Portable](https://img.shields.io/badge/portable-3.51%20MiB-6366f1?style=flat-square)](./release)
+[![Installer](https://img.shields.io/badge/setup-1.29%20MiB-0ea5e9?style=flat-square)](https://github.com/djkfk/CleanMap/releases)
+[![Portable](https://img.shields.io/badge/portable-3.51%20MiB-6366f1?style=flat-square)](https://github.com/djkfk/CleanMap/releases)
 [![License: MIT](https://img.shields.io/badge/license-MIT-3b82f6?style=flat-square)](./LICENSE)
 
 </div>
@@ -78,7 +78,7 @@ Windows 用户的 C 盘经常在不知不觉中爆红，但面对 `AppData`、`P
 
 ### 获取发行版
 
-可直接在仓库的 [`release/`](./release) 目录（或 GitHub Releases）获取预编译二进制：
+可直接在 [GitHub Releases](https://github.com/djkfk/CleanMap/releases) 页面获取预编译二进制（或参考下方开发指南自行本地打包）：
 
 | 版本 | 形态 | 文件名 | 实测体积 | 适用场景 |
 | :---: | :--- | :--- | :---: | :--- |
@@ -174,17 +174,9 @@ CleanMap/
 │   │   ├── privilege.rs            # UAC 提权检测与重启、驱动器三段容量统计
 │   │   └── commands.rs             # 18 个 IPC 命令与并发状态协调
 │   └── tests/real_c_drive_bench.rs # 真机 C 盘只读扫描精度与性能基准测试
-├── docs/                           # 完整工程设计、PRD、交互说明与验收测试文档
-└── release/                        # 预编译 NSIS 安装版与单文件绿色版产物
+├── package.json                    # 前端依赖与脚本配置
+└── LICENSE                         # MIT 开源许可协议
 ```
-
-### 工程文档索引
-
-- [产品需求文档（PRD）](./docs/智能磁盘空间分析与清理工具_PRD.md)
-- [技术架构设计文档](./docs/智能磁盘空间分析与清理工具_技术架构设计文档.md)
-- [交互设计说明文档](./docs/智能磁盘空间分析与清理工具_交互设计说明文档.md)
-- [L3 AI 智能目录顾问技术设计方案](./docs/superpowers/specs/2026-12-12-l3-ai-advisor-design.md)
-- [V1.0 验收测试报告](./docs/V1.0_验收测试报告.md)
 
 ---
 
