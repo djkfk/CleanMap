@@ -329,7 +329,7 @@ dependencies = [
 
 [[package]]
 name = "clearmap"
-version = "1.0.0"
+version = "1.5.0"
 dependencies = [
  "crossbeam-deque",
  "parking_lot",
